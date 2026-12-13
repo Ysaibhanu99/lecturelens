@@ -6,4 +6,6 @@ The first run of `python -m app.main` creates `data/lecturelens.db` with the sev
 
 Use `core.db.repo.connect` to enable foreign keys on each connection. Reopening a version 1 database preserves its rows. Future schema changes need an explicit migration for existing databases.
 
-SQLite cascades deletions of related rows. Deleting files and rebuilding search indexes belong to the future course management code. Keep API keys out of the database.
+SQLite cascades deletions of related rows. Confirmed course deletion also removes the managed course folder. Keep API keys out of the database.
+
+Phase 1 uses the original schema unchanged. Source paths are relative to the database folder. Import progress is visible between transactions. The final write replaces a source's chunks and marks it ready in one transaction. Failed and interrupted imports can retry on the same source ID.

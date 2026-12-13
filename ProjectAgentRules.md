@@ -55,10 +55,10 @@ lecturelens/
   docs/database.md        # schema history
   local-only/             # ignored experiments, reports and sample materials
   app/                    # Flask app and routes
-    main.py               # initializes storage now, pywebview window planned
+    main.py               # course and import CLI, pywebview window planned
     api.py                # /api/* routes
   core/
-    ingest/               # transcribe.py, pdf_text.py, chunker.py, importer.py
+    ingest/               # video.py, transcribe.py, pdf_text.py, chunker.py, importer.py
     search/               # embed.py, bm25.py, fusion.py, rerank.py, gate.py, pipeline.py
     llm/                  # cloud.py (provider-agnostic generate), validate.py
     db/                   # schema.sql, repo.py
@@ -78,6 +78,10 @@ cd C:\Projects\lecturelens
 .venv\Scripts\activate
 pytest -q                                   # run all tests
 python -m app.main                          # initialize local storage
+python -m app.main list                     # show course IDs
+python -m app.main create "Python"           # create a course
+python -m app.main import 1 lecture.mp4      # use an existing course ID and local file
+python -m app.main status 1                  # inspect source progress and errors
 python -m eval.run_eval --questions eval/questions_v1.csv --config C
 python -m eval.run_eval --sweep             # threshold sweep
 pip freeze > requirements.txt               # only after a verified working install

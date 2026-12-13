@@ -226,6 +226,8 @@ SQLite, UTF-8, foreign keys switched on. Timestamps in columns are ISO 8601 text
 - One folder per course, holding the original videos, converted MP4 copies, PDFs, the transcript JSON files and that course's FAISS and BM25 index files.
 - Model files are cached separately and are not part of a course.
 
+During Phase 1 the [development CLI](README.md#import-a-course) uses numeric course and source folders to keep Windows paths short. Source paths are relative to the data directory. Each source retains its SHA-256 in SQLite. Transcripts are keyed by Whisper model, and video import reads the local faster-whisper cache only. Repeating a batch skips completed sources and retries unfinished ones. A source becomes ready for indexing once its chunks are committed. Search indexing follows in P2.
+
 ### 9.3 Evaluation question file (CSV)
 
 One file per question set, UTF-8, with a header row. This supersedes the simpler layout suggested earlier in the project.
