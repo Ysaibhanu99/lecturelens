@@ -1,0 +1,48 @@
+# Local settings and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local course materials, model caches and search indexes
+/local-only/
+/data/
+*.mp4
+*.mkv
+*.avi
+*.mov
+*.webm
+*.pdf
+*.wav
+*.mp3
+*.m4a
+*transcript*.json
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.onnx
+*.faiss
+*.log
+
+# Python environments, tests and builds
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+*.egg-info/
+/build/
+/dist/
+
+# Editors and Windows
+.idea/
+.vscode/
+Thumbs.db
+Desktop.ini
+~$*
