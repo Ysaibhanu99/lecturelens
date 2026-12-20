@@ -206,4 +206,4 @@ Git ignores `.env`, `.venv/`, `data/`, `local-only/`, lecture videos, PDFs and t
 
 Verify lecture slides and evaluate the gate on independent human-written questions, including real college material.
 
-See the [product requirements](PRD.md), [development rules](ProjectAgentRules.md) and [database notes](docs/database.md).
+See the [Day 8 progress report](docs/day-08.md), [product requirements](PRD.md), [development rules](ProjectAgentRules.md) and [database notes](docs/database.md).

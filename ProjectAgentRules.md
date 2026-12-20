@@ -53,6 +53,7 @@ lecturelens/
   requirements.txt        # pinned, from pip freeze
   start.bat               # opens the venv
   docs/database.md        # schema history
+  docs/day-08.md          # local workspace and automatic calibration
   local-only/             # ignored experiments, reports and sample materials
   app/                    # Flask app and routes
     main.py               # course, import, search and local server CLI
