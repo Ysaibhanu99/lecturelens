@@ -1,0 +1,44 @@
+{
+  "configuration": "Day 7 A-D evaluation",
+  "course_id": 1,
+  "question_set": "questions_v1",
+  "question_set_status": "AI-drafted development set",
+  "questions": 20,
+  "answerable": 14,
+  "unanswerable": 6,
+  "embedding": "qllama/bge-m3:latest",
+  "reranker": "Xenova/ms-marco-MiniLM-L-6-v2",
+  "reranker_revision": "a09144355adeed5f58c8ed011d209bf8ee5a1fec",
+  "threshold": -3.4361047744750977,
+  "passages": 72,
+  "results": {
+    "A_keyword": {
+      "model": "BM25L",
+      "hit_rate_at_5": 0.7857142857142857,
+      "mrr": 0.6025183150183151,
+      "p95_seconds": 0.013235800026450306
+    },
+    "B_semantic": {
+      "model": "qllama/bge-m3:latest",
+      "hit_rate_at_5": 0.8571428571428571,
+      "mrr": 0.7334183673469388,
+      "p95_seconds": 0.7454259999794886
+    },
+    "C_hybrid": {
+      "model": "BM25L+qllama/bge-m3:latest",
+      "hit_rate_at_5": 0.9285714285714286,
+      "mrr": 0.7473214285714286,
+      "p95_seconds": 0.5811084999586456
+    },
+    "D_reranked": {
+      "model": "Xenova/ms-marco-MiniLM-L-6-v2",
+      "threshold": -3.4361047744750977,
+      "hit_rate_at_5": 0.8571428571428571,
+      "mrr": 0.7261904761904762,
+      "p95_seconds": 1.908920100016985,
+      "not_found_accuracy": 1.0,
+      "false_decline_rate": 0.0,
+      "unsupported_answer_rate": 0.0
+    }
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "configuration": "Day 4 separate candidate retrieval, unreviewed development set",
+  "course_id": 1,
+  "passages": 72,
+  "question_set": "questions_v1",
+  "embedding": "qllama/bge-m3:latest",
+  "digest": "cf7e89be82c9775e6ac3f56c69b4063e9c0fb00cf4a9c839223dc5114e61b94a",
+  "keyword_model": "BM25L",
+  "retrieval_depth": 20,
+  "reranker": null,
+  "threshold": null,
+  "answerable": 14,
+  "unanswerable": 6,
+  "keyword": {
+    "overlap_at_5": 0.7857142857142857,
+    "hit_ids": [
+      1,
+      2,
+      3,
+      5,
+      6,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14
+    ],
+    "p95_seconds": 0.11551780000445433
+  },
+  "semantic": {
+    "overlap_at_5": 0.8571428571428571,
+    "hit_ids": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14
+    ],
+    "p95_seconds": 1.4161827000207268
+  }
+}
