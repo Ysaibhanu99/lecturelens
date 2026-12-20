@@ -7,7 +7,7 @@ import sqlite3
 from subprocess import SubprocessError
 
 from core.db import repo
-from core.settings import COURSES_DIR, DATABASE, MODELS_DIR
+from core.settings import COURSES_DIR, DATABASE, MODELS_DIR, search_settings
 
 
 def main() -> None:
@@ -16,17 +16,27 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command")
     commands.add_parser("create").add_argument("name")
     commands.add_parser("list")
-    for command in ("rename", "delete", "import", "status"):
+    commands.add_parser("serve")
+    for command in ("rename", "delete", "import", "status", "index", "search"):
         sub = commands.add_parser(command)
         sub.add_argument("course_id", type=int)
         if command == "rename":
             sub.add_argument("name")
         elif command == "import":
             sub.add_argument("files", type=Path, nargs="+")
+        elif command == "search":
+            sub.add_argument("question")
+            sub.add_argument("--mode", choices=("semantic", "keyword", "hybrid", "reranked"),
+                             required=True)
     args = parser.parse_args()
     for folder in (COURSES_DIR, MODELS_DIR):
         folder.mkdir(parents=True, exist_ok=True)
     try:
+        if args.command == "serve":
+            from app.api import create_app
+
+            create_app(DATABASE).run(host="127.0.0.1", port=5000, debug=False, use_reloader=False)
+            return
         with closing(repo.connect(DATABASE)) as db:
             if args.command is None:
                 print(f"LectureLens storage ready at {DATABASE}")
@@ -54,8 +64,39 @@ def main() -> None:
             elif args.command == "import":
                 repo.course_folder(db, args.course_id)
                 _import_files(args.course_id, args.files)
-    except (OSError, ValueError, sqlite3.Error) as error:
+            elif args.command == "index":
+                from core.search.pipeline import build_index
+
+                count = build_index(db, args.course_id,
+                                    lambda n, total: print(f"Embedded {n}/{total}", flush=True))
+                print(f"Indexed {count} passages for semantic and keyword search.")
+            elif args.command == "search":
+                from core.search.pipeline import search
+
+                candidates = search(db, args.course_id, args.question, args.mode)
+                if args.mode == "hybrid":
+                    candidates = candidates[:search_settings(db).top_k]
+                if args.mode == "reranked":
+                    from core.search.gate import NOT_FOUND
+
+                    print("Found" if candidates else NOT_FOUND)
+                else:
+                    print(f"{args.mode} candidates only. Relevance has not been verified.")
+                    if not candidates:
+                        print("No matching terms in this course.")
+                for rank, score, passage in candidates:
+                    location = (f"page {passage.page_no}" if passage.page_no is not None else
+                                f"{_time(passage.start_sec)} - {_time(passage.end_sec)}")
+                    print(f"\n{rank}. [C{passage.chunk_id}] {passage.file_name} | {location} | {score:.4f}")
+                    print(passage.text)
+    except (OSError, ValueError, sqlite3.Error, ImportError) as error:
         parser.exit(1, f"{error}\n")
+
+
+def _time(seconds: float) -> str:
+    hours, rest = divmod(int(seconds), 3600)
+    minutes, seconds = divmod(rest, 60)
+    return (f"{hours}:" if hours else "") + f"{minutes:02}:{seconds:02}"
 
 
 def _import_files(course_id: int, files: list[Path]) -> None:

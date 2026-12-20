@@ -3,6 +3,7 @@
 import shutil
 import sqlite3
 from pathlib import Path
+from typing import NamedTuple
 from uuid import uuid4
 
 from filelock import FileLock
@@ -10,18 +11,66 @@ from filelock import FileLock
 from core.ingest.chunker import Chunk
 
 
+class Passage(NamedTuple):
+    chunk_id: int
+    source_id: int
+    file_name: str
+    source_type: str
+    text: str
+    start_sec: float | None
+    end_sec: float | None
+    page_no: int | None
+
+
+def passages(db: sqlite3.Connection, course_id: int) -> list[Passage]:
+    """Keep one deterministic order for both indexes and all citation lookups."""
+    rows = db.execute(
+        """SELECT c.chunk_id, s.source_id, s.file_name, s.type, c.text,
+                  c.start_sec, c.end_sec, c.page_no
+           FROM chunks c JOIN sources s USING (source_id)
+           WHERE s.course_id=? AND s.status='ready' ORDER BY c.chunk_id""",
+        (course_id,),
+    )
+    return [Passage(*row) for row in rows]
+
+
 def connect(path: Path) -> sqlite3.Connection:
     """Open a course database, installing the initial schema on first use."""
     db = sqlite3.connect(path)
     try:
         db.execute("PRAGMA foreign_keys = ON")
-        if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version == 0:
             schema = Path(__file__).with_name("schema.sql")
             db.executescript(schema.read_text(encoding="utf-8"))
+        elif version == 1:
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                if db.execute("PRAGMA user_version").fetchone()[0] == 1:
+                    db.execute("ALTER TABLE search_log ADD COLUMN embedding_model TEXT")
+                    db.execute("PRAGMA user_version = 2")
         return db
     except Exception:
         db.close()
         raise
+
+
+def log_search(db: sqlite3.Connection, course_id: int, question: str, best: float | None,
+               embedding: str, reranker: str, threshold: float,
+               results: list[tuple[int, float]]) -> None:
+    """Commit a decision and its displayed chunk IDs together."""
+    with db:
+        search_id = db.execute(
+            """INSERT INTO search_log(course_id, query_text, top_score, outcome,
+                                      embedding_model, reranker_model, threshold)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (course_id, question, best, "found" if results else "not_found",
+             embedding, reranker, threshold),
+        ).lastrowid
+        db.executemany(
+            "INSERT INTO search_results(search_id, chunk_id, rank, score) VALUES (?, ?, ?, ?)",
+            ((search_id, chunk, rank, score) for rank, (chunk, score) in enumerate(results, 1)),
+        )
 
 
 def create_course(db: sqlite3.Connection, name: str) -> int:
@@ -70,6 +119,7 @@ def delete_course(db: sqlite3.Connection, course_id: int, *, confirmed: bool) ->
         try:
             with db:
                 db.execute("DELETE FROM courses WHERE course_id=?", (course_id,))
+                db.execute("DELETE FROM settings WHERE key=?", (f"calibration:{course_id}",))
                 if folder.exists():
                     folder.rename(retired)
                     moved = True

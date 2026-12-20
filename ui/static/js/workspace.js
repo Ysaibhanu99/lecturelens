@@ -1,0 +1,464 @@
+const $ = selector => document.querySelector(selector);
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const question = $("#question");
+const viewer = $("#viewer");
+const player = $("#viewer video");
+const preview = $("#frame video");
+const drawer = $("#drawer");
+const picker = $("#picker");
+let current = null;
+let searching = false;
+let uploading = false;
+
+async function api(url, body) {
+  const options = {};
+  if (body instanceof FormData) {
+    Object.assign(options, {method: "POST", headers: {"X-LectureLens": "upload"}, body});
+  } else if (body) {
+    Object.assign(options, {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(body)});
+  }
+  const response = await fetch(url, options);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "The local server could not complete the request.");
+  return data;
+}
+
+function status(message = "", error = false) {
+  $("#status").textContent = message;
+  $("#status").classList.toggle("error", error);
+}
+
+function reset(title, meta = "") {
+  $("#title").textContent = title;
+  $("#meta").textContent = meta;
+  status();
+  $("#results").hidden = $("#library").hidden = true;
+  preview.onerror = null;
+  preview.removeAttribute("src");
+  preview.load();
+  $(".scroll").scrollTop = 0;
+}
+
+function updateSearch() {
+  const length = Array.from(question.value).length;
+  $("#count").textContent = length + " / 500";
+  $("#count").classList.toggle("error", length > 500);
+  question.setCustomValidity(length > 500 ? "Use at most 500 characters." :
+    length && !question.value.trim() ? "Enter a question." : "");
+  $(".send").disabled = searching || question.disabled || !length || !question.validity.valid;
+}
+
+function navItem(list, label, action) {
+  const item = document.createElement("li");
+  const button = document.createElement("button");
+  button.textContent = label;
+  button.onclick = () => {
+    drawer.close();
+    action();
+  };
+  item.append(button);
+  list.append(item);
+  return button;
+}
+
+function historyList(questions) {
+  $("#history").replaceChildren();
+  for (const text of questions) {
+    navItem($("#history"), text, () => {
+      question.value = text;
+      updateSearch();
+      question.focus();
+    });
+  }
+  $("#history").previousElementSibling.hidden = !questions.length;
+}
+
+function addCourse({course_id, name}) {
+  picker.add(new Option(name, course_id));
+  const button = navItem($("#courses"), name, () => selectCourse(course_id));
+  button.dataset.id = course_id;
+}
+
+async function selectCourse(id) {
+  const course = current = {id, sources: [], questions: []};
+  picker.value = String(id);
+  picker.disabled = !id;
+  course.name = picker.selectedOptions[0]?.text || "My courses";
+  $("#home").textContent = course.name;
+  $("#summary").textContent = "";
+  for (const button of document.querySelectorAll("#courses button")) {
+    const active = Number(button.dataset.id) === id;
+    button.classList.toggle("current", active);
+    button.setAttribute("aria-current", String(active));
+  }
+  for (const button of document.querySelectorAll(".add")) button.disabled = !id;
+  question.value = "";
+  question.disabled = true;
+  updateSearch();
+  historyList([]);
+  if (!id) return showLibrary();
+  reset("Loading course…");
+  try {
+    const [materials, recent] = await Promise.all([
+      api("/api/courses/" + id + "/sources"), api("/api/courses/" + id + "/history")
+    ]);
+    if (current !== course) return;
+    course.sources = materials.sources;
+    course.questions = recent.questions;
+    historyList(course.questions);
+    const videos = course.sources.filter(s => s.type === "video");
+    const pdfs = course.sources.length - videos.length;
+    const seconds = videos.reduce((sum, s) => sum + (s.duration_sec || 0), 0);
+    $("#summary").textContent = [
+      videos.length && plural(videos.length, "lecture"), pdfs && plural(pdfs, "PDF"),
+      seconds && Math.max(1, Math.floor(seconds / 60)) + " min"
+    ].filter(Boolean).join(" · ");
+    question.disabled = !course.sources.some(s => s.status === "ready");
+    updateSearch();
+    showLibrary();
+  } catch (error) {
+    if (current === course) {
+      reset("Course unavailable");
+      status(error.message, true);
+    }
+  }
+}
+
+function plural(count, noun) {
+  return count + " " + noun + (count === 1 ? "" : "s");
+}
+
+function time(seconds) {
+  const hours = Math.floor(seconds / 3600);
+  const two = value => String(Math.floor(value) % 60).padStart(2, "0");
+  return (hours ? hours + ":" : "") + two(seconds / 60) + ":" + two(seconds);
+}
+
+function locationText(hit) {
+  return hit.page_no ? "Page " + hit.page_no : time(hit.start_sec) + " – " + time(hit.end_sec);
+}
+
+function sourceStatus(source) {
+  if (source.status === "processing") return "Processing · " + Math.round(source.progress * 100) + "%";
+  if (source.status === "failed") return source.error_message || "Import failed";
+  if (source.status !== "ready") return "Waiting to import";
+  return source.duration_sec ? "Video · " + time(source.duration_sec) : "PDF";
+}
+
+function showLibrary() {
+  reset(current.id ? "Course materials" : "Create your first course");
+  $("#library").hidden = false;
+  $("#materials").replaceChildren();
+  $("#start").hidden = current.sources.length > 0;
+  if (!current.sources.length) {
+    status(current.id ? "Add a lecture or text PDF to this course." :
+      "Keep a subject’s lectures and notes together, then search them by question.");
+    $("#start").textContent = current.id ? "Add material" : "Create a course";
+    return;
+  }
+  const featured = current.sources.find(s => s.duration_sec && s.status === "ready");
+  if (featured) {
+    const cover = $("#cover").content.firstElementChild.cloneNode(true);
+    cover.querySelector("h2").textContent = featured.file_name;
+    cover.querySelector("small").textContent = sourceStatus(featured);
+    const frame = cover.querySelector(".frame");
+    frame.setAttribute("aria-label", "Play " + featured.file_name);
+    const still = cover.querySelector("video");
+    still.onerror = () => { frame.hidden = true; };
+    still.src = "/api/media/" + featured.source_id + "#t=" + featured.duration_sec / 10;
+    frame.onclick = cover.querySelector(".watch").onclick = () => openMedia(featured);
+    $("#materials").append(cover);
+  }
+  for (const source of current.sources) {
+    if (source === featured) continue;
+    const row = document.createElement("li");
+    row.className = "split";
+    const text = document.createElement("div");
+    text.textContent = source.file_name;
+    const detail = document.createElement("small");
+    detail.textContent = sourceStatus(source);
+    text.append(detail);
+    row.append(text);
+    if (source.status === "ready") {
+      const open = document.createElement("button");
+      open.textContent = source.type === "pdf" ? "Open PDF" : "Play lecture";
+      open.onclick = () => openMedia(source);
+      row.append(open);
+    }
+    $("#materials").append(row);
+  }
+}
+
+function openMedia(item) {
+  const url = "/api/media/" + item.source_id;
+  const pdf = (item.source_type || item.type) === "pdf";
+  const frame = $("#viewer iframe");
+  const link = $("#viewer a");
+  $("#viewer-title").textContent = item.file_name + (item.snippet ? " · " + locationText(item) : "");
+  $("#transcript").textContent = item.snippet || "";
+  $("#viewer [role=alert]").textContent = "";
+  frame.hidden = link.hidden = !pdf;
+  player.hidden = pdf;
+  viewer.showModal();
+  if (pdf) {
+    link.href = frame.src = url + "#page=" + (item.page_no || 1);
+  } else {
+    player.src = url;
+    player.currentTime = Math.max(0, (item.start_sec || 0) - 2);
+    player.play().catch(error => {
+      if (viewer.open && error.name !== "AbortError") {
+        $("#viewer [role=alert]").textContent = "Playback could not start. Check the video or use the player controls.";
+      }
+    });
+  }
+}
+
+viewer.onclose = () => {
+  player.pause();
+  player.removeAttribute("src");
+  player.load();
+  $("#viewer iframe").removeAttribute("src");
+};
+
+// Show a short verbatim extract here. The viewer keeps the entire stored passage.
+function excerpt(hit, hits) {
+  const text = hit.snippet;
+  const title = $("#title").textContent;
+  if (hit.source_type === "pdf" && /\d/.test(title)) {
+    // Flattened tables can repeat a number and group code on nonadjacent pages.
+    const terms = title.toLowerCase().match(/[a-z0-9]+/g) || [];
+    const rows = [...text.matchAll(/\b(\d+) ([a-z]+\d+)\b(?: \S+){1,4}/gi)].filter(([, number, code]) =>
+      terms.includes(code.toLowerCase()) || (terms.includes(number) && hits.some(other =>
+        other.source_id === hit.source_id && other.page_no !== hit.page_no &&
+        (" " + other.snippet + " ").includes(" " + number + " " + code + " "))));
+    if (rows.length) return rows.slice(0, 5).map(row => row[0]).join(" … ") + " …";
+  }
+  if (text.length <= 200) return text;
+  const terms = title.replace(/([a-z])([A-Z])/g, "$1 $2")
+    .toLowerCase().match(/[a-z0-9]{3,}/g) || [];
+  const sentences = new Intl.Segmenter("en", {granularity: "sentence"}).segment(text);
+  let best = 0;
+  let start = 0;
+  for (const {segment, index} of sentences) {
+    const words = segment.toLowerCase().match(/[a-z0-9]+/g) || [];
+    const score = terms.filter(term => words.includes(term)).length;
+    if (score > best) {
+      best = score;
+      start = index;
+    }
+  }
+  const passage = text.slice(start);
+  const stop = passage.slice(70, 200).search(/[.!?](?=\s|$)/);
+  if (stop >= 0) return passage.slice(0, stop + 71);
+  if (passage.length <= 200) return passage;
+  const end = passage.lastIndexOf(" ", 196);
+  return passage.slice(0, end > 100 ? end : 196) + "…";
+}
+
+function displayResults(hits) {
+  const first = hits[0];
+  const sameSource = hits.filter(hit => hit.source_id === first.source_id);
+  const sources = new Set(hits.map(hit => hit.source_id)).size;
+  const pdf = first.source_type === "pdf";
+  $("#meta").textContent = plural(hits.length, "passage") + " in " +
+    (sources === 1 ? (pdf ? "1 PDF" : "1 lecture") : plural(sources, "source"));
+  $("#results").hidden = false;
+  $("#filename").textContent = first.file_name;
+  $("#location").textContent = locationText(first);
+  $("#excerpt").textContent = "“" + excerpt(first, hits) + "”";
+  $("#watch span").textContent = pdf ? "Open page" : "Play passage";
+  $("#watch").classList.toggle("play", !pdf);
+  $("#watch svg").toggleAttribute("hidden", pdf);
+  $("#watch").onclick = $("#frame").onclick = () => openMedia(first);
+  $("#frame").setAttribute("aria-label", "Open " + first.file_name + " · " + locationText(first));
+  preview.hidden = pdf;
+  $("#fallback").hidden = !pdf;
+  $("#fallback").textContent = pdf ? "PDF · " + locationText(first) : "Open video";
+  const duration = current.sources.find(s => s.source_id === first.source_id)?.duration_sec;
+  $(".timeline").hidden = pdf || !duration;
+  $(".track").replaceChildren();
+  if (!pdf) {
+    preview.onerror = () => {
+      preview.hidden = true;
+      $("#fallback").hidden = false;
+    };
+    preview.src = "/api/media/" + first.source_id + "#t=" + (first.start_sec + first.end_sec) / 2;
+    if (duration) {
+      $("#duration").textContent = time(duration);
+      for (const hit of sameSource) {
+        const mark = document.createElement("button");
+        mark.style.left = (100 * hit.start_sec / duration) + "%";
+        mark.classList.toggle("current", hit === first);
+        mark.title = "Play at " + time(hit.start_sec);
+        mark.setAttribute("aria-label", mark.title);
+        mark.onclick = () => openMedia(hit);
+        $(".track").append(mark);
+      }
+    }
+  }
+  $(".more").hidden = hits.length === 1;
+  $(".more").textContent = sources !== 1 ? "Other passages" :
+    (pdf ? "Elsewhere in this PDF" : "Elsewhere in this lecture");
+  $("#other").replaceChildren();
+  for (const hit of hits.slice(1)) {
+    const button = $("#passage").content.firstElementChild.cloneNode(true);
+    button.querySelector(".row span").textContent = locationText(hit);
+    button.querySelector("svg").toggleAttribute("hidden", hit.source_type === "pdf");
+    button.classList.toggle("play", hit.source_type === "video");
+    button.querySelector(".quote").textContent = (sources > 1 ? hit.file_name + " · " : "") + excerpt(hit, hits);
+    button.onclick = () => openMedia(hit);
+    $("#other").append(button);
+  }
+}
+
+question.oninput = updateSearch;
+question.onkeydown = event => {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    $("#search").requestSubmit();
+  }
+};
+$("#search").onsubmit = async event => {
+  event.preventDefault();
+  if ($(".send").disabled) return;
+  const course = current;
+  const text = question.value.trim();
+  searching = true;
+  updateSearch();
+  reset(text);
+  status("Searching your course…");
+  try {
+    let result = await api("/api/search", {course_id: course.id, question: text, allow_preview: true});
+    while (result.job_id) {
+      await pause(250);
+      result = await api("/api/search/" + result.job_id);
+    }
+    if (course !== current) return;
+    const isPreview = result.outcome === "preview";
+    status(isPreview ? "Search preview · Calibration is incomplete. Check the suggested passages." :
+      result.message);
+    if (result.results.length) displayResults(result.results);
+    if (!isPreview) {
+      course.questions = [text, ...course.questions.filter(q => q !== text)].slice(0, 8);
+      historyList(course.questions);
+    }
+    if (question.value.trim() === text) question.value = "";
+  } catch (error) {
+    if (course === current) status(error.message, true);
+  } finally {
+    searching = false;
+    updateSearch();
+  }
+};
+
+$("#new").onclick = () => {
+  drawer.close();
+  $("#create-form").reset();
+  $("#create [role=alert]").textContent = "";
+  $("#create").showModal();
+};
+$("#create-form").onsubmit = async event => {
+  event.preventDefault();
+  const submit = $("#create-form button");
+  if (submit.disabled) return;
+  submit.disabled = true;
+  try {
+    const course = await api("/api/courses", {name: $("#name").value});
+    addCourse(course);
+    $("#create").close();
+    await selectCourse(course.course_id);
+  } catch (error) {
+    $("#create [role=alert]").textContent = error.message;
+  } finally {
+    submit.disabled = false;
+  }
+};
+
+function showUpload() {
+  if (!uploading) {
+    $("#upload-form").reset();
+    $("#progress").textContent = "";
+    $("#destination").textContent = current.name;
+  }
+  $("#upload").showModal();
+}
+
+$("#upload-form").onsubmit = async event => {
+  event.preventDefault();
+  if (uploading) return;
+  const course = current;
+  const file = $("#file").files[0];
+  const body = new FormData();
+  body.append("file", file);
+  const progress = $("#progress");
+  const url = "/api/courses/" + course.id + "/sources";
+  uploading = true;
+  $("#upload-form button").disabled = $("#file").disabled = true;
+  progress.textContent = "Copying " + file.name + "…";
+  try {
+    let job = await api(url, body);
+    while (job.job_id) {
+      await pause(800);
+      job = await api("/api/imports/" + job.job_id);
+      if (job.job_id) {
+        const {sources} = await api(url);
+        const source = sources.find(s => s.file_name === file.name);
+        progress.textContent = source?.status === "ready" ? "Indexing and calibrating search…" :
+          source?.status === "processing" ? sourceStatus(source) : "Preparing file…";
+      }
+    }
+    const saved = job.duplicate ? "This file is already in the course." : "Imported and indexed.";
+    progress.textContent = saved + (job.calibrated ? " Search is ready." :
+      " Calibration is incomplete. You can preview matches or choose the same file to retry.");
+    $("#upload-form").reset();
+  } catch (error) {
+    progress.textContent = error.message;
+  } finally {
+    uploading = false;
+    $("#upload-form button").disabled = $("#file").disabled = false;
+    if (current.id === course.id) {
+      await selectCourse(course.id);
+      status(progress.textContent);
+    }
+  }
+};
+
+$("#settings").onclick = async () => {
+  drawer.close();
+  $("#preferences").showModal();
+  $("#preferences [role=alert]").textContent = "";
+  try {
+    const settings = await api("/api/settings");
+    for (const key of ["whisper_model", "embedding_model", "reranker_model"]) {
+      $("#" + key).textContent = settings[key];
+    }
+  } catch (error) {
+    $("#preferences [role=alert]").textContent = error.message;
+  }
+};
+
+$("#menu").onclick = () => {
+  drawer.append($("#sidebar"));
+  drawer.showModal();
+};
+drawer.onclose = () => drawer.before($("#sidebar"));
+for (const close of document.querySelectorAll(".close")) {
+  close.onclick = () => close.closest("dialog").close();
+}
+for (const button of document.querySelectorAll(".add")) button.onclick = showUpload;
+$("#start").onclick = () => current.id ? showUpload() : $("#new").click();
+picker.onchange = () => selectCourse(Number(picker.value));
+$("#home").onclick = () => selectCourse(current?.id);
+
+async function init() {
+  try {
+    const {courses} = await api("/api/courses");
+    courses.forEach(addCourse);
+    await selectCourse(courses[0]?.course_id);
+  } catch (error) {
+    reset("Could not load courses");
+    status(error.message, true);
+  }
+}
+init();

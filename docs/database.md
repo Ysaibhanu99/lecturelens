@@ -1,5 +1,11 @@
 # SQLite schema history
 
+## Version 2
+
+Opening a version 1 database adds the nullable `embedding_model` column to `search_log` in a transaction. Earlier rows keep a null value. A completed reranked search writes one decision and the displayed chunk IDs together. A declined search has no result rows. Previews and evaluation runs leave history alone.
+
+The `settings` key `calibration:<course_id>` holds the selected threshold, date, question set, retrieval settings, model revision and index identity. Deleting the course also removes its calibration.
+
 ## Version 1
 
 The first run of `python -m app.main` creates `data/lecturelens.db` with the seven tables in [PRD section 9.1](../PRD.md#91-database-tables). There is no earlier LectureLens schema to migrate. The [schema script](../core/db/schema.sql) creates the tables and sets SQLite's `user_version` in one transaction.

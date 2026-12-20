@@ -1,1 +1,182 @@
-"""Planned: Coordinate course search and return stored citations (FR-13 to FR-19)."""
+"""Course-scoped retrieval previews and calibrated reranked searches."""
+
+from collections.abc import Callable
+from hashlib import sha256
+import json
+from pathlib import Path
+import sqlite3
+from tempfile import NamedTemporaryFile
+from typing import NamedTuple
+from zipfile import BadZipFile, ZipFile
+
+import numpy as np
+
+from core.db import repo
+from core.search import SearchSetupError, bm25, embed, fusion, gate, rerank
+from core.settings import search_settings
+
+
+class Candidate(NamedTuple):
+    rank: int
+    score: float
+    passage: repo.Passage
+
+
+def fingerprint(rows: list[repo.Passage]) -> str:
+    """Identify the ordered passages used by both indexes and calibration."""
+    return sha256(json.dumps(rows, ensure_ascii=False).encode()).hexdigest()
+
+
+def build_index(db: sqlite3.Connection, course_id: int,
+                progress: Callable[[int, int], None] | None = None) -> int:
+    """Build both indexes from ready SQLite chunks and publish them together."""
+    import faiss
+
+    folder = repo.course_folder(db, course_id)
+    settings = search_settings(db)
+    with repo.course_lock(folder):
+        rows = repo.passages(db, course_id)
+        if not rows:
+            raise ValueError("No ready passages in this course")
+        digest = embed.model_digest(settings)
+        texts = [row.text for row in rows]
+        index = faiss.IndexFlatIP(settings.dimensions)
+        for start in range(0, len(rows), settings.batch_size):
+            index.add(embed.embed(texts[start:start + settings.batch_size], settings))
+            if progress:
+                progress(index.ntotal, len(rows))
+        if digest != embed.model_digest(settings):
+            raise ValueError("Embedding model changed during indexing. Retry the build.")
+        metadata = {"course": course_id, "fingerprint": fingerprint(rows),
+                    "model": settings.embedding_model, "digest": digest}
+        folder.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(dir=folder, delete=False) as temp:
+            tmp = Path(temp.name)
+        try:
+            with ZipFile(tmp, "w") as bundle:
+                bundle.writestr("manifest.json", json.dumps(metadata))
+                bundle.writestr("vectors.faiss", faiss.serialize_index(index).tobytes())
+                bundle.writestr("bm25.json", json.dumps(bm25.build_postings(texts)))
+            with db:
+                db.executemany("UPDATE chunks SET index_pos=? WHERE chunk_id=?",
+                               ((i, row.chunk_id) for i, row in enumerate(rows)))
+                tmp.replace(folder / "search.zip")
+        finally:
+            tmp.unlink(missing_ok=True)
+        return index.ntotal
+
+
+def rerank_candidates(question: str, candidates: list[Candidate], model: str,
+                      version: str) -> list[Candidate]:
+    """Keep the full ranked list for evaluating the gate before display limits."""
+    scores = rerank.ranked_scores(question, [c.passage.text for c in candidates], model, version)
+    return [Candidate(rank, score, candidates[i].passage)
+            for rank, (i, score) in enumerate(scores, 1)]
+
+
+def distinct_pages(candidates: list[Candidate], limit: int) -> list[Candidate]:
+    """Count a PDF page once even when it spans multiple chunks."""
+    seen = set()
+    shown = []
+    for candidate in candidates:
+        p = candidate.passage
+        if p.page_no is not None:
+            page = (p.source_id, p.page_no)
+            if page in seen:
+                continue
+            seen.add(page)
+        shown.append(candidate._replace(rank=len(shown) + 1))
+        if len(shown) == limit:
+            break
+    return shown
+
+
+def displayed(hybrid: list[Candidate], ranked: list[Candidate], cutoff: float | None,
+              limit: int, question: str = "") -> list[Candidate]:
+    """Select corroborated pages. Only unlogged workspace previews omit the gate."""
+    if not ranked or (cutoff is not None and not gate.accepts(ranked[0].score, cutoff)):
+        return []
+    first = ranked[0].passage
+    if first.page_no is not None:
+        # Partial identifier matches can point at an entirely different table group.
+        codes = {t for t in bm25.tokenize(question) if t.isalnum() and not t.isalpha() and not t.isdigit()}
+        if codes:
+            exact = [c for c in ranked if c.passage.source_id == first.source_id
+                     and (cutoff is None or gate.accepts(c.score, cutoff))
+                     and codes.issubset(bm25.tokenize(c.passage.text))]
+            if exact:
+                return distinct_pages(exact, limit)
+    disagree = first.chunk_id != hybrid[0].passage.chunk_id
+    supported = {c.passage.chunk_id for c in distinct_pages(hybrid, limit)}
+    shown = ranked[:1]
+    for candidate in distinct_pages(ranked, limit)[1:]:
+        p = candidate.passage
+        if p.chunk_id not in supported:
+            continue
+        if p.page_no is not None and p.source_id == first.source_id:
+            if cutoff is not None and not gate.accepts(candidate.score, cutoff):
+                continue
+        elif not disagree:
+            continue
+        shown.append(candidate._replace(rank=len(shown) + 1))
+    return shown
+
+
+def search(db: sqlite3.Connection, course_id: int, question: str, mode: str) -> list[Candidate]:
+    """Log only final reranked outcomes. Other modes preview raw candidates."""
+    if not question.strip() or len(question) > 500:
+        raise ValueError("Question must contain 1 to 500 characters")
+    if mode not in ("keyword", "semantic", "hybrid", "reranked", "preview"):
+        raise ValueError("Choose keyword, semantic, hybrid, reranked or preview mode")
+    folder = repo.course_folder(db, course_id)
+    settings = search_settings(db)
+    with repo.course_lock(folder):
+        rows = repo.passages(db, course_id)
+        path = folder / "search.zip"
+        rebuild = f"Run python -m app.main index {course_id} to rebuild the course index."
+        if not rows:
+            raise SearchSetupError("Import course material before searching. " + rebuild)
+        if not path.is_file() or path.resolve() != path:
+            raise SearchSetupError(rebuild)
+        try:
+            with ZipFile(path) as bundle:
+                meta = json.loads(bundle.read("manifest.json"))
+                if meta["course"] != course_id or meta["fingerprint"] != fingerprint(rows):
+                    raise SearchSetupError("The course has changed. " + rebuild)
+                keyword, semantic = [], []
+                if mode != "semantic":
+                    postings = json.loads(bundle.read("bm25.json"))
+                    keyword = bm25.keyword_scores(postings, question, settings.retrieval_depth)
+                if mode != "keyword":
+                    if (meta["model"] != settings.embedding_model or
+                            meta["digest"] != embed.model_digest(settings)):
+                        raise SearchSetupError("The embedding model has changed. " + rebuild)
+                    if mode in ("reranked", "preview"):
+                        version = rerank.revision(settings.reranker_model)
+                        cutoff = None
+                        if mode == "reranked":
+                            cutoff = gate.threshold(db, course_id, gate.calibration_key(settings, version, meta))
+                    semantic = embed.semantic_scores(bundle.read("vectors.faiss"), question,
+                                                     len(rows), settings)
+                for i, score in keyword + semantic:
+                    if type(i) is not int or not 0 <= i < len(rows) or not np.isfinite(score):
+                        raise SearchSetupError("Damaged search index. " + rebuild)
+        except (BadZipFile, KeyError, json.JSONDecodeError, RuntimeError, TypeError) as error:
+            raise SearchSetupError("Damaged search index. " + rebuild) from error
+        if mode in ("hybrid", "reranked", "preview"):
+            scores = fusion.rrf(keyword, semantic, settings.rrf_k, settings.rerank_depth)
+        else:
+            scores = keyword if mode == "keyword" else semantic
+        candidates = [Candidate(rank, float(score), rows[i])
+                      for rank, (i, score) in enumerate(scores, 1)]
+        if mode not in ("reranked", "preview"):
+            return candidates
+        ranked = rerank_candidates(question, candidates, settings.reranker_model, version)
+        results = displayed(candidates, ranked, cutoff, settings.top_k, question)
+        if mode == "preview":
+            return results
+        best = ranked[0].score if ranked else None
+        repo.log_search(db, course_id, question, best, settings.embedding_model,
+                        settings.reranker_model, cutoff,
+                        [(c.passage.chunk_id, c.score) for c in results])
+        return results

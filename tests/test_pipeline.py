@@ -1,0 +1,373 @@
+from contextlib import closing
+
+import numpy as np
+import pytest
+
+from core.db import repo
+from core.ingest.chunker import Chunk
+from core.search import embed, rerank
+from core.search.pipeline import Candidate, build_index, displayed, search
+
+
+@pytest.fixture
+def course(tmp_path, monkeypatch):
+    monkeypatch.setattr(embed, "model_digest", lambda settings: "model-a")
+
+    def vectors(texts, settings):
+        return np.array([[1, 0] if "integer" in t else [0, 1] for t in texts], dtype="float32")
+
+    monkeypatch.setattr(embed, "embed", vectors)
+    with closing(repo.connect(tmp_path / "test.db")) as db:
+        db.executemany("INSERT INTO settings VALUES (?,?)", [("dimensions", "2"), ("batch_size", "1")])
+        for name in ["Python", "Other", "Empty"]:
+            repo.create_course(db, name)
+        with db:
+            db.executemany(
+                """INSERT INTO sources(course_id,type,file_name,stored_path,sha256)
+                   VALUES (?,?,?,?,?)""",
+                [(1, "video", "one.mp4", "1", "a"), (2, "pdf", "other.pdf", "2", "b"),
+                 (1, "pdf", "notes.pdf", "3", "c")],
+            )
+        repo.save_chunks(db, 1, [Chunk("integer conversion", 65.2, 95.2)], 120, None)
+        repo.save_chunks(db, 2, [Chunk("integer secret", page_no=7)], None, 8)
+        repo.save_chunks(db, 3, [Chunk("syntax error", page_no=2)], None, 3)
+        yield db
+
+
+def test_roundtrip_both_modes_and_course_isolation(course):
+    progress = []
+    assert build_index(course, 1, lambda n, total: progress.append((n, total))) == 2
+    assert progress == [(1, 2), (2, 2)]
+    assert build_index(course, 2) == 1
+    db_path = repo.course_folder(course, 1).parent.parent / "test.db"
+    with closing(repo.connect(db_path)) as reopened:
+        candidates = search(reopened, 1, "integer", "semantic")
+        assert [c.passage.chunk_id for c in candidates] == [1, 3]
+        assert candidates[0].rank == 1 and candidates[0].score == 1
+        assert candidates[0].passage.start_sec == 65.2
+        assert candidates[0].passage.end_sec == 95.2
+        assert candidates[0].passage.file_name == "one.mp4"
+        assert search(reopened, 1, "secret", "keyword") == []
+        assert search(reopened, 2, "secret", "keyword")[0].passage.page_no == 7
+        hit, = search(reopened, 1, "SyntaxError", "keyword")
+        assert hit.passage.page_no == 2 and hit.passage.start_sec is None
+        assert hit.passage.file_name == "notes.pdf"
+        assert build_index(reopened, 1) == 2
+        assert search(reopened, 1, "integer", "semantic") == candidates
+        assert reopened.execute("SELECT index_pos FROM chunks ORDER BY chunk_id").fetchall() == [
+            (0,), (0,), (1,)]
+
+
+def test_keyword_search_does_not_require_ollama(course, monkeypatch):
+    build_index(course, 1)
+    def unavailable(*args):
+        raise ValueError("offline")
+    monkeypatch.setattr(embed, "model_digest", unavailable)
+    with pytest.raises(ValueError, match="offline"):
+        build_index(course, 1)
+    assert search(course, 1, "integer", "keyword")[0].passage.chunk_id == 1
+    with pytest.raises(ValueError, match="offline"):
+        search(course, 1, "integer", "hybrid")
+
+
+def test_hybrid_keeps_sqlite_locations_and_limits_fused_candidates(course):
+    build_index(course, 1)
+    hits = search(course, 1, "syntax", "hybrid")
+    assert [c.passage.chunk_id for c in hits] == [3, 1]
+    assert hits[0].passage.page_no == 2 and hits[0].score == 2 / 61
+    assert hits[1].passage.start_sec == 65.2 and hits[1].score == 1 / 62
+    assert search(course, 1, "syntax", "hybrid") == hits
+    course.executemany("INSERT INTO settings VALUES (?,?)",
+                       [("rrf_k", "10"), ("rerank_depth", "1"), ("top_k", "1")])
+    hit, = search(course, 1, "integer", "hybrid")
+    assert hit.passage.chunk_id == 1 and hit.score == 2 / 11
+
+
+def test_hybrid_cli_limits_display_only(course, tmp_path, monkeypatch, capsys):
+    from app import main
+
+    build_index(course, 1)
+    with course:
+        course.execute("INSERT INTO settings VALUES ('top_k', '1')")
+    monkeypatch.setattr(main, "DATABASE", tmp_path / "test.db")
+    monkeypatch.setattr(main, "COURSES_DIR", tmp_path / "courses")
+    monkeypatch.setattr(main, "MODELS_DIR", tmp_path / "models")
+    monkeypatch.setattr("sys.argv", ["app.main", "search", "1", "syntax", "--mode", "hybrid"])
+    main.main()
+    output = capsys.readouterr().out
+    assert "[C3] notes.pdf | page 2" in output and "[C1]" not in output
+    assert len(search(course, 1, "syntax", "hybrid")) == 2
+
+
+@pytest.mark.parametrize("bad_hit", [(-1, 1), (2, 1), (0, float("nan"))])
+def test_hybrid_rejects_bad_scores_before_fusion(course, monkeypatch, bad_hit):
+    build_index(course, 1)
+    monkeypatch.setattr(embed, "semantic_scores", lambda *args: [bad_hit])
+    with pytest.raises(ValueError, match="rebuild"):
+        search(course, 1, "syntax", "hybrid")
+
+
+def test_changed_model_or_corpus_requires_reindex(course, monkeypatch):
+    build_index(course, 1)
+    monkeypatch.setattr(embed, "model_digest", lambda settings: "model-b")
+    with pytest.raises(ValueError, match="model has changed"):
+        search(course, 1, "integer", "semantic")
+    with course:
+        course.execute("UPDATE chunks SET text='replaced' WHERE chunk_id=1")
+    for mode in ["semantic", "keyword", "hybrid"]:
+        with pytest.raises(ValueError, match="course has changed"):
+            search(course, 1, "integer", mode)
+    build_index(course, 1)
+    assert search(course, 1, "replaced", "keyword")[0].passage.chunk_id == 1
+
+
+def test_input_validation_and_damaged_index(course):
+    with pytest.raises(ValueError, match="Unknown course"):
+        build_index(course, 99)
+    with pytest.raises(ValueError, match="No ready"):
+        build_index(course, 3)
+    with pytest.raises(ValueError, match="rebuild"):
+        search(course, 1, "keyword", "keyword")
+    for question in ("   ", "a" * 501):
+        with pytest.raises(ValueError, match="500"):
+            search(course, 1, question, "semantic")
+    with pytest.raises(ValueError, match="mode"):
+        search(course, 1, "query", "unknown")
+    build_index(course, 1)
+    (repo.course_folder(course, 1) / "search.zip").write_bytes(b"broken")
+    with pytest.raises(ValueError, match="rebuild"):
+        search(course, 1, "integer", "keyword")
+
+
+def test_partial_build_preserves_previous_index(course):
+    build_index(course, 1)
+    def stop(done, total):
+        if done == 1:
+            raise RuntimeError("interrupted")
+
+    with pytest.raises(RuntimeError, match="interrupted"):
+        build_index(course, 1, stop)
+    assert search(course, 1, "integer", "semantic")[0].passage.chunk_id == 1
+
+
+def test_preview_counts_only_answerable_questions(course, tmp_path):
+    from eval.run_eval import preview
+
+    build_index(course, 1)
+    path = tmp_path / "sample.csv"
+    path.write_text("id,question,answerable,source,start_sec,end_sec,page,notes\n"
+                    "1,integer,yes,one.mp4,75,80,,\n"
+                    "2,syntax,yes,notes.pdf,,,2,\n"
+                    "3,absent,no,,,,,outside this course\n", encoding="utf-8")
+    report = preview(course, 1, path)
+    assert report["answerable"] == 2 and report["unanswerable"] == 1
+    assert report["semantic"]["hit_ids"] == report["keyword"]["hit_ids"] == [1, 2]
+    assert report["hybrid"]["first_hit_ranks"] == {"1": 1, "2": 1}
+    assert report["hybrid"]["mrr"] == report["hybrid"]["mrr_at_5"] == 1
+    assert report["threshold"] is None
+
+
+def test_preview_distinguishes_late_matches_from_misses(course, tmp_path, monkeypatch):
+    from eval import run_eval
+
+    video = repo.passages(course, 1)[0]
+
+    def candidates(db, course_id, question, mode):
+        return [Candidate(6, 0.2, video)] if question == "late" else []
+
+    monkeypatch.setattr(run_eval, "search", candidates)
+    path = tmp_path / "late.csv"
+    path.write_text("id,question,answerable,source,start_sec,end_sec,page,notes\n"
+                    "1,late,yes,one.mp4,75,80,,\n"
+                    "2,missing,yes,notes.pdf,,,2,\n", encoding="utf-8")
+    report = run_eval.preview(course, 1, path)
+    for mode in ("keyword", "semantic", "hybrid"):
+        assert report[mode]["first_hit_ranks"] == {"1": 6, "2": None}
+        assert report[mode]["mrr"] == pytest.approx(1 / 12)
+        assert report[mode]["mrr_at_5"] == report[mode]["overlap_at_5"] == 0
+
+
+@pytest.fixture
+def calibrated(course, tmp_path, monkeypatch):
+    from eval.run_eval import apply_calibration, preview
+
+    build_index(course, 1)
+    monkeypatch.setattr(rerank, "revision", lambda model: "v1")
+
+    def scores(question, texts, model, version):
+        # Promote the video even when the mock embedding prefers the PDF.
+        index = texts.index("integer conversion")
+        return [(index, 3 if question == "number" else -2), (1 - index, -4)]
+
+    monkeypatch.setattr(rerank, "ranked_scores", scores)
+    path = tmp_path / "sample.csv"
+    path.write_text("id,question,answerable,source,start_sec,end_sec,page,notes\n"
+                    "1,number,yes,one.mp4,75,80,,\n"
+                    "2,absent,no,,,,,outside this course\n", encoding="utf-8")
+    report = preview(course, 1, path, sweep=True)
+    assert report["threshold"] == 0.5
+    assert report["not_found_accuracy"] == 1 and report["false_decline_rate"] == 0
+    assert report["reranked_first_hit_ranks"] == {"1": 1}
+    assert course.execute("SELECT count(*) FROM search_log").fetchone() == (0,)
+    with pytest.raises(ValueError, match="calibration"):
+        search(course, 1, "number", "reranked")
+    apply_calibration(course, report)
+    return course
+
+
+def test_auto_calibration_preserves_valid_labelled_sweep(calibrated, monkeypatch):
+    from eval import run_eval
+
+    monkeypatch.setattr(run_eval, "_term_probes", lambda *args: pytest.fail("unnecessary sweep"))
+    assert run_eval.auto_calibrate(calibrated, 1)
+    assert calibrated.execute(
+        "SELECT json_extract(value,'$.question_set') FROM settings WHERE key='calibration:1'"
+    ).fetchone() == ("sample",)
+
+
+def test_final_lookup_preserves_citations_and_history(calibrated):
+    db = calibrated
+    db.execute("INSERT INTO settings VALUES ('top_k','1')")
+    result, = search(db, 1, "number", "reranked")
+    assert result.passage.chunk_id == 1 and result.passage.start_sec == 65.2
+    assert db.execute("SELECT rank,chunk_id,score FROM search_results").fetchall() == [(1, 1, 3)]
+    assert db.execute("SELECT query_text,outcome,threshold,top_score FROM search_log").fetchall() == [
+        ("number", "found", 0.5, 3)]
+    repo.delete_course(db, 1, confirmed=True)
+    assert not db.execute("SELECT * FROM settings WHERE key='calibration:1'").fetchall()
+    assert not db.execute("SELECT * FROM search_log").fetchall()
+
+
+def test_agreement_returns_one_citation_in_search_log_and_evaluation(calibrated, tmp_path, monkeypatch):
+    from eval.run_eval import evaluate_all, preview
+
+    def scores(question, texts, model, version):
+        return [(0, 3), (1, 2)] if question == "number" else [(0, -2), (1, -4)]
+
+    monkeypatch.setattr(rerank, "ranked_scores", scores)
+    results = search(calibrated, 1, "number", "reranked")
+    assert len(results) == 1 and results[0].passage.chunk_id == 3
+    assert calibrated.execute("SELECT chunk_id,rank FROM search_results").fetchall() == [(3, 1)]
+    path = tmp_path / "sample.csv"
+    detail = evaluate_all(calibrated, 1, path)["results"]["D_reranked"]["details"]["1"]
+    assert detail["shown_ids"] == [3] and detail["first_hit"] is None
+    assert preview(calibrated, 1, path, sweep=True)["displayed_first_hit_ranks"]["1"] is None
+
+
+def test_pdf_agreement_includes_other_supported_pages_once_and_respects_cutoff(course):
+    _, pdf = repo.passages(course, 1)
+    passages = [pdf._replace(chunk_id=i, page_no=page)
+                for i, page in enumerate([1, 1, 1, 6, 4, 7], 10)]
+    hybrid = [Candidate(i, 1 / i, p) for i, p in enumerate(passages, 1)]
+    ranked = [Candidate(i, 10 - i, p) for i, p in enumerate(passages, 1)]
+    assert [(c.rank, c.passage.page_no) for c in displayed(hybrid, ranked, 6, 3)] == [(1, 1), (2, 6)]
+    assert len(displayed(hybrid, ranked, 0, 2)) == 2
+    assert displayed(hybrid, ranked, 10, 5) == []
+
+
+def test_pdf_exact_codes_keep_nonadjacent_pages_without_partial_matches(course):
+    _, pdf = repo.passages(course, 1)
+    rows = [(1, "Group AB12"), (1, "Group B12"), (4, "B120"), (6, "B12"), (7, "B12")]
+    ranked = [Candidate(i, 10 - i, pdf._replace(chunk_id=i, page_no=page, text=text))
+              for i, (page, text) in enumerate(rows, 1)]
+    hits = displayed(ranked, ranked, 6, 5, "Which items are in group b12?")
+    assert [(c.rank, c.passage.chunk_id) for c in hits] == [(1, 2), (2, 4)]
+    assert displayed(ranked, ranked, 10, 5, "B12") == []
+
+
+def test_disagreement_keeps_only_shared_alternatives_in_reranker_order(course):
+    video, pdf = repo.passages(course, 1)
+    other = pdf._replace(chunk_id=5, page_no=3)
+    extra = pdf._replace(chunk_id=6, page_no=4)
+    hybrid = [Candidate(i, 1 / i, p) for i, p in enumerate([video, pdf, other, extra], 1)]
+    ranked = [Candidate(i, 6 - i, p) for i, p in enumerate([other, extra, video, pdf], 1)]
+    results = displayed(hybrid, ranked, 2, 3)
+    assert results == [Candidate(1, 5, other), Candidate(2, 3, video)]
+    assert displayed(hybrid, ranked, 6, 3) == []
+    assert displayed(hybrid, ranked, 5, 1) == ranked[:1]
+    assert displayed([], [], 5, 3) == []
+
+
+def test_unrelated_questions_return_no_passages_or_cloud_calls(calibrated, monkeypatch):
+    from core.llm import cloud
+
+    monkeypatch.setattr(cloud, "generate", lambda *a, **kw: pytest.fail("Cloud called"), raising=False)
+    for question in ("How do birds fly?", "How do plants grow?", "How far is Mars?",
+                     "How do I bake bread?", "What is a mortgage?"):
+        assert search(calibrated, 1, question, "reranked") == []
+    assert calibrated.execute("SELECT outcome,top_score,cloud_used FROM search_log").fetchall() == [
+        ("not_found", -2, 0)] * 5
+    assert not calibrated.execute("SELECT * FROM search_results").fetchall()
+
+
+def test_calibration_expires_when_model_changes(calibrated, monkeypatch):
+    monkeypatch.setattr(rerank, "revision", lambda model: "v2")
+    with pytest.raises(ValueError, match="stale"):
+        search(calibrated, 1, "number", "reranked")
+    assert not calibrated.execute("SELECT * FROM search_log").fetchall()
+
+
+def test_rebuilt_course_requires_fresh_sweep(calibrated):
+    with calibrated:
+        calibrated.execute("UPDATE chunks SET text='new text' WHERE chunk_id=1")
+    build_index(calibrated, 1)
+    with pytest.raises(ValueError, match="stale"):
+        search(calibrated, 1, "number", "reranked")
+
+
+def test_reranked_cli_decline_is_exact(calibrated, tmp_path, monkeypatch, capsys):
+    from app import main
+
+    monkeypatch.setattr(main, "DATABASE", tmp_path / "test.db")
+    monkeypatch.setattr(main, "COURSES_DIR", tmp_path / "courses")
+    monkeypatch.setattr(main, "MODELS_DIR", tmp_path / "models")
+    monkeypatch.setattr("sys.argv", ["app.main", "search", "1", "absent", "--mode", "reranked"])
+    main.main()
+    assert capsys.readouterr().out == "This wasn't covered in your material.\n"
+
+
+def test_evaluation_scores_only_displayed_passages(calibrated, tmp_path):
+    from eval.run_eval import evaluate_all
+
+    path = tmp_path / "independent.csv"
+    path.write_text("id,question,answerable,source,start_sec,end_sec,page,notes\n"
+                    "1,number,yes,one.mp4,75,80,,\n"
+                    "2,another,yes,one.mp4,75,80,,\n"
+                    "3,absent,no,,,,,outside\n", encoding="utf-8")
+    report = evaluate_all(calibrated, 1, path)
+    assert report["question_set_status"] == "Authorship unverified"
+    assert report["calibration_set"] == "sample"
+    assert set(report["results"]) == {"A_keyword", "B_semantic", "C_hybrid", "D_reranked"}
+    final = report["results"]["D_reranked"]
+    assert final["details"]["2"]["candidate_hit"] == 1
+    assert final["details"]["2"]["first_hit"] is None
+    assert final["details"]["2"]["shown_ids"] == []
+    assert final["hit_rate_at_5"] == final["mrr_at_5"] == 0.5
+    assert final["precision_at_5"] == 0.1 and final["citation_accuracy"] == 0.5
+    assert final["false_decline_rate"] == 0.5 and final["not_found_accuracy"] == 1
+    assert final["unsupported_answer_rate"] == 0
+    assert report["results"]["C_hybrid"]["unsupported_answer_rate"] == 1
+    assert not calibrated.execute("SELECT * FROM search_log").fetchall()
+
+
+def test_evaluation_rejects_stale_calibration(calibrated, tmp_path, monkeypatch):
+    from eval.run_eval import evaluate_all
+
+    monkeypatch.setattr(rerank, "revision", lambda model: "changed")
+    with pytest.raises(ValueError, match="stale"):
+        evaluate_all(calibrated, 1, tmp_path / "sample.csv")
+
+
+def test_evaluation_empty_and_late_hits(calibrated, tmp_path, monkeypatch):
+    from eval import run_eval
+
+    video, pdf = repo.passages(calibrated, 1)
+    hits = [Candidate(i, 1, pdf) for i in range(1, 6)] + [Candidate(6, 1, video)]
+    monkeypatch.setattr(run_eval, "search",
+                        lambda db, course, q, mode: [] if mode == "hybrid" else hits)
+    monkeypatch.setattr(rerank, "ranked_scores", lambda *args: [])
+    rows = run_eval.evaluate_all(calibrated, 1, tmp_path / "sample.csv")["results"]
+    assert rows["A_keyword"]["details"]["1"]["candidate_hit"] == 6
+    assert all(r["mrr_at_5"] == r["hit_rate_at_5"] == 0 for r in rows.values())
+    assert rows["D_reranked"]["citation_accuracy"] is None
+    assert rows["D_reranked"]["details"]["1"]["best_score"] is None

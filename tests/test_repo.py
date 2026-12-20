@@ -13,9 +13,27 @@ def test_setup_preserves_courses_on_reopen(tmp_path):
         db.execute("INSERT INTO courses(name) VALUES ('Python')")
     with closing(connect(path)) as db:
         assert db.execute("PRAGMA foreign_keys").fetchone() == (1,)
-        assert db.execute("PRAGMA user_version").fetchone() == (1,)
+        assert db.execute("PRAGMA user_version").fetchone() == (2,)
         assert db.execute("SELECT name FROM courses").fetchall() == [("Python",)]
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_upgrade_preserves_v1_history_and_rolls_back_failed_log(tmp_path):
+    from core.db.repo import log_search
+
+    path = tmp_path / "old.db"
+    with closing(connect(path)) as db, db:
+        db.execute("ALTER TABLE search_log DROP COLUMN embedding_model")
+        db.execute("PRAGMA user_version = 1")
+        db.execute("INSERT INTO courses(name) VALUES ('Python')")
+        db.execute("""INSERT INTO search_log(course_id,query_text,outcome,reranker_model,threshold)
+                      VALUES (1,'old','not_found','previous',1)""")
+    with closing(connect(path)) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (2,)
+        with pytest.raises(sqlite3.IntegrityError):
+            log_search(db, 1, "new", 3, "embed", "rank", 1, [(999, 3)])
+        assert db.execute("""SELECT name,query_text,embedding_model FROM courses
+                             JOIN search_log USING(course_id)""").fetchall() == [("Python", "old", None)]
 
 
 def test_chunk_locations_and_course_deletion(tmp_path):

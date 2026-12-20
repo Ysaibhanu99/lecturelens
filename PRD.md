@@ -94,18 +94,20 @@ The targets are starting points chosen before any measurement. Revise them after
 | FR-07 | Transcribe audio with faster-whisper (CPU, int8; model set in settings, default base, English) | Must | Output is phrases with start and end seconds, saved as JSON (section 9.4) |
 | FR-08 | Extract text per page from PDFs with PyMuPDF | Must | Pages are 1-based; a PDF with almost no text is marked failed with the message "no text layer; scanned PDFs are not supported" |
 | FR-09 | Build chunks following rules R-05 to R-08 | Must | A unit test confirms every chunk has exactly one location type |
-| FR-10 | Embed chunks into a FAISS index and build the BM25 index | Must | Index size equals the chunk count; indexes can be rebuilt from the database (R-22) |
+| FR-10 | Embed chunks into a FAISS index and build the BM25 index | Must | Workspace uploads rebuild both indexes in the background. Index size equals the ready chunk count. A retry reuses stored chunks (R-22). |
 | FR-11 | Run import in the background with progress | Must | The interface stays usable; re-running an import never duplicates chunks |
 | FR-12 | Resume an interrupted import from the last finished source | Should | Kill the app mid-import, restart, and finished sources are not redone |
 
 ### 6.3 Search
+
+The Day 6 CLI keeps keyword, semantic and hybrid previews alongside reranked search. Hybrid search combines BM25L and FAISS results by rank. Semantic retrieval uses the installed Ollama BGE-M3 model on loopback. Reranked mode scores the fused candidates with cached MiniLM weights on CPU, applies the course's calibrated threshold and records the decision and displayed results locally. Preview and evaluation runs are excluded from student search history.
 
 | ID | Requirement | Priority | Acceptance check |
 |---|---|---|---|
 | FR-13 | Accept a question of up to 500 characters, scoped to one course | Must | Empty or over-long input shows a message and does not search |
 | FR-14 | Run meaning search and BM25 search, each returning its top 20 | Must | Both lists are visible in debug output |
 | FR-15 | Merge both lists with Reciprocal Rank Fusion (k = 60) | Must | A chunk ranked high in both lists outranks one ranked high in only one |
-| FR-16 | Rerank the merged top 20 and keep the best 5 | Must | Results are sorted by reranker score |
+| FR-16 | Rerank the merged top 20 and consider up to five citations | Must | After the gate accepts, cite the best result and shared top-five alternatives on disagreement. Count PDF pages once per file. Include corroborated pages of the leading PDF above or at the cutoff even on agreement. Prefer qualifying exact alphanumeric identifiers in that PDF. |
 | FR-17 | Not-found check: if the best reranker score is below the threshold, return the outcome not_found and no results | Must | R-01; tested with at least 5 deliberately unrelated questions |
 | FR-18 | Return for each result the source name, type, location (time range or page), snippet and score | Must | All fields come from chunk metadata (R-02) |
 | FR-19 | Log every search with question, outcome, best score, model names and threshold | Must | One row in search_log per search |
@@ -137,8 +139,8 @@ The targets are starting points chosen before any measurement. Revise them after
 | ID | Requirement | Priority | Acceptance check |
 |---|---|---|---|
 | FR-32 | Load the question set from a CSV file | Must | Format in section 9.3; invalid rows are reported with line numbers |
-| FR-33 | Run configurations A, B and C on the same questions and print the metric table | Must | Output includes model names, threshold and question-set version (R-26) |
-| FR-34 | Threshold sweep: for each candidate value report not-found accuracy and false-decline rate | Must | Used to choose the default threshold (R-11) |
+| FR-33 | Compare keyword (A), semantic (B), hybrid (C) and gated reranking (D) on identical questions and print the metric table | Must | Output includes model names, threshold and question-set version (R-26). All modes use the first five displayed results for ranking metrics. |
+| FR-34 | Threshold sweep: for each candidate value report not-found accuracy and false-decline rate | Must | Uploads automatically estimate a provisional threshold with the same sweep. A labelled sweep can replace it (R-11). |
 | FR-35 | Save every run as a dated result file | Should | Results are written by script only (R-23) |
 
 ### 6.7 Packaging
@@ -183,9 +185,9 @@ These rules apply to the whole system. Tests and code review check them, and AGE
 | R-06 | Chunking | A PDF page is one chunk. Pages with fewer than 20 characters are skipped. A page over 2,000 characters is split at a paragraph break, and every part keeps the same page number |
 | R-07 | Chunking | Chunk text is trimmed and whitespace is collapsed, but it is never summarised, reworded or corrected |
 | R-08 | Chunking | A chunk has exactly one source and exactly one kind of location: a time range or a page number, never both and never neither |
-| R-09 | Search | Defaults: 20 results from each search, RRF k = 60, rerank 20 and keep 5. All of them are settings, not hard-coded |
+| R-09 | Search | Configurable defaults are 20 results from each search, RRF k = 60, rerank 20 and consider up to 5 for display under FR-16. |
 | R-10 | Search | The threshold belongs to one reranker model. Changing the model makes the old threshold invalid until it is recalibrated |
-| R-11 | Search | The threshold is chosen from the sweep on the evaluation set, not by feel. The date and question-set version are stored with it |
+| R-11 | Search | Choose the cutoff by a course-specific sweep. Store the date and question-set version. Automatic term probes give a provisional cutoff and are excluded from formal evaluation under R-24. |
 | R-12 | Search | The same question on the same index gives the same results. No randomness in retrieval |
 | R-13 | Display | Times are stored as seconds with one decimal and shown as mm:ss, or h:mm:ss from one hour up |
 | R-14 | Display | Page numbers are stored and shown 1-based, matching the PDF viewer |
@@ -214,7 +216,7 @@ SQLite, UTF-8, foreign keys switched on. Timestamps in columns are ISO 8601 text
 | courses | course_id (integer, primary key); name (text, required, unique); created_at (text) |
 | sources | source_id (primary key); course_id (foreign key, delete cascades); type (video or pdf); file_name; stored_path; sha256; duration_sec (video only); page_count (PDF only); status (pending, processing, ready or failed); progress (0 to 1); error_message; added_at |
 | chunks | chunk_id (primary key); source_id (foreign key, delete cascades); text (required); start_sec and end_sec (video chunks only); page_no (PDF chunks only); index_pos (row in the FAISS index). A check constraint enforces R-08 |
-| search_log | search_id (primary key); course_id (foreign key); query_text; top_score; outcome (found or not_found); reranker_model; threshold; cloud_used (0 or 1); searched_at |
+| search_log | search_id (primary key), course_id (foreign key), query_text, top_score, outcome (found or not_found), embedding_model, reranker_model, threshold, cloud_used (0 or 1), searched_at |
 | search_results | search_id and chunk_id (foreign keys); rank; score. Primary key is search_id plus rank |
 | eval_questions | question_id (primary key); course_id (foreign key); question_text; is_answerable (0 or 1); gold_source_id (foreign key, may be empty); gold_start_sec, gold_end_sec, gold_page_no (may be empty); set_version |
 | settings | key (primary key) and value. Holds model names, window and overlap seconds, retrieval depth, RRF k, top_k, threshold with its calibration date, and the cloud on or off flag. It never holds the API key |
@@ -250,6 +252,8 @@ One JSON file per video: a list of objects with start (seconds), end (seconds) a
 
 ### 9.5 Test data plan
 
+The current `eval/questions_v1.csv` contains AI-drafted development probes. Their labels are based on the transcript. Keep these checks separate from the human-written evaluation required by R-24 and use a new version for that set.
+
 - Lecture 1: the 44-minute CS50 lecture already downloaded, plus its slides PDF. Clean studio audio, so it flatters the system.
 - At least one lecture from the student's own college with real classroom audio and its notes PDF. Without it the evaluation cannot be called realistic.
 - Starter set: 20 questions (14 answerable, 6 unanswerable) before any code is tuned. Final set: 60 to 100 questions.
@@ -266,15 +270,19 @@ One JSON file per video: a list of objects with start (seconds), end (seconds) a
 
 | Method and path | Purpose |
 |---|---|
+| GET / | Local search workspace with a bottom question box and course picker |
 | GET and POST /api/courses | List and create courses |
+| GET /api/courses/{id}/history | List up to eight distinct recent questions in that course |
 | DELETE /api/courses/{id} | Delete a course with all its data |
-| POST /api/courses/{id}/sources | Upload one or more files and start import |
+| POST /api/courses/{id}/sources | Upload one file per request and start background import |
+| GET /api/imports/{job_id} | Poll for completion, duplicate or import failure |
 | GET /api/courses/{id}/sources | List sources with status and progress |
-| POST /api/search | Body: course_id and question. Returns outcome and results with citations |
+| POST /api/search | Validate course_id and question, start background search and return HTTP 202 with job_id and a Location header |
+| GET /api/search/{job_id} | Return HTTP 202 while running, then HTTP 200 with outcome and cited results or a separate error status |
 | GET /api/media/{source_id} | Stream the video or PDF with range support |
 | GET and PUT /api/settings | Read and change settings |
 
-Only the desktop window talks to these. They are not a public interface.
+The [local workspace](README.md#local-api) supports course creation, imports, course history, search, media and read-only model settings. Course deletion and settings changes via HTTP are planned. Uploads index and calibrate automatically. If calibration is incomplete, the workspace requests labelled preview suggestions without a decision or history entry. PDF page jumps need separate verification in the future desktop window. The server binds only to 127.0.0.1. Polling must never rerun the search or add another history entry. A setup failure must never return a not_found outcome.
 
 ## 11. Milestones
 

@@ -3,6 +3,7 @@
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing
 import hashlib
+import logging
 from pathlib import Path
 import shutil
 import sqlite3
@@ -12,14 +13,25 @@ from core.ingest.chunker import pdf_chunks, video_chunks
 from core.ingest.pdf_text import extract_pages
 from core.ingest.transcribe import transcribe
 from core.ingest.video import FORMATS, prepare_video
+from core.search import SearchSetupError, pipeline
 from core.settings import ImportSettings, import_settings
+from eval.run_eval import auto_calibrate
 
 _worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ingest")
+
+
+class IndexingError(RuntimeError):
+    """The original and chunks are safe, but building the index failed."""
 
 
 def submit_import(database: Path, course_id: int, path: Path) -> Future[tuple[int, bool]]:
     """Queue a file and return a future yielding the source ID and duplicate flag."""
     return _worker.submit(_import_file, database, course_id, path)
+
+
+def submit_upload(database: Path, course_id: int, path: Path) -> Future[dict]:
+    """Run the complete workspace upload on the same serial worker as CLI imports."""
+    return _worker.submit(_upload, database, course_id, path)
 
 
 def _digest(path: Path) -> str:
@@ -52,10 +64,32 @@ def _import_file(database: Path, course_id: int, path: Path) -> tuple[int, bool]
             settings = import_settings(db)
             digest = _digest(path)
             source_id, stored = _register(db, course, course_id, path, digest)
-            if stored is None:
-                return source_id, True
-            _process(db, source_id, path, stored, digest, settings)
-            return source_id, False
+            if stored is not None:
+                _process(db, source_id, path, stored, digest, settings)
+        return source_id, stored is None
+
+
+def _upload(database: Path, course_id: int, path: Path) -> dict:
+    source_id, duplicate = _import_file(database, course_id, path)
+    with closing(repo.connect(database)) as db:
+        course = repo.course_folder(db, course_id)
+        if not (course / "search.zip").is_file() or db.execute(
+                """SELECT 1 FROM chunks JOIN sources USING (source_id)
+                   WHERE course_id=? AND status='ready' AND index_pos IS NULL LIMIT 1""",
+                (course_id,)).fetchone():
+            try:
+                pipeline.build_index(db, course_id)
+            except (ValueError, OSError, ImportError, RuntimeError, sqlite3.Error) as error:
+                detail = str(error) if isinstance(error, SearchSetupError) else (
+                    "Check local models and course storage.")
+                raise IndexingError(f"File saved. Indexing failed. {detail} "
+                                    "Choose the same file to retry.") from error
+        try:
+            calibrated = auto_calibrate(db, course_id)
+        except (ValueError, OSError, ImportError, RuntimeError, sqlite3.Error) as error:
+            logging.warning("Calibration unavailable for course %d (%s)", course_id, type(error).__name__)
+            calibrated = False
+        return {"source_id": source_id, "duplicate": duplicate, "calibrated": calibrated}
 
 
 def _register(db: sqlite3.Connection, course: Path, course_id: int,

@@ -47,6 +47,7 @@ CREATE TABLE search_log (
     top_score REAL,
     outcome TEXT NOT NULL CHECK (outcome IN ('found', 'not_found')),
     reranker_model TEXT NOT NULL,
+    embedding_model TEXT,
     threshold REAL NOT NULL,
     cloud_used INTEGER NOT NULL DEFAULT 0 CHECK (cloud_used IN (0, 1)),
     searched_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
@@ -78,5 +79,5 @@ CREATE TABLE settings (
     value TEXT NOT NULL
 ) STRICT;
 
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;
 COMMIT;

@@ -17,7 +17,7 @@ Never break these. If a task seems to require breaking one, stop and explain.
 1. **Not-found comes first.** The decision to say "not covered" is made from the reranker score before any text is generated. The cloud LLM is never called for a not-found result.
 2. **Citations come from the database.** A citation (source, time range or page) is always read from chunk metadata. A language model never writes, edits or guesses a citation.
 3. **Nothing invented.** Everything shown as a result is a stored chunk. Never add placeholder or sample results to the real code path.
-4. **Offline by default.** No network calls anywhere except (a) first-run model downloads and (b) cloud mode, which is off by default and needs explicit consent. No telemetry, no analytics, no update checks.
+4. **Offline by default.** The search preview may contact local Ollama only at `127.0.0.1:11434` with an installed local embedding model. External calls are limited to first-run model downloads and explicitly consented cloud mode. No telemetry, analytics or update checks.
 5. **No secrets in the repo.** API keys never go in code, config files in the repo, logs, the database, or test fixtures.
 6. **A chunk has exactly one kind of location:** a time range (`start_sec`, `end_sec`) or a `page_no`. Never both, never neither.
 7. **Originals are untouched.** Never modify or delete a user's video or PDF except when the user explicitly deletes that source or course.
@@ -31,7 +31,7 @@ Never break these. If a task seems to require breaking one, stop and explain.
 - Backend: Flask. Database: SQLite (`sqlite3`, foreign keys ON).
 - Speech to text: `faster-whisper` (CPU, int8). Audio decoding uses the `av` package, which is pinned to 16.x. Do not upgrade it.
 - PDF text: PyMuPDF (`import pymupdf`).
-- Embeddings and reranker: `fastembed` (ONNX). Vector index: `faiss-cpu`. Keyword search: `rank_bm25`.
+- Embeddings use local Ollama BGE-M3. MiniLM reranking uses cached `fastembed` weights on CPU (ONNX). Standalone embeddings remain planned. Vector index: `faiss-cpu`. Keyword search: BM25L from `rank_bm25`.
 - Frontend: plain HTML, CSS and JavaScript. No React, Vue, npm build step or CSS framework unless the owner asks.
 - Desktop: `pywebview`. Packaging: PyInstaller, then Inno Setup.
 - Do NOT add PyTorch, sentence-transformers, LangChain, LlamaIndex, Chroma or any vector database. Installer size and simplicity matter.
@@ -55,15 +55,15 @@ lecturelens/
   docs/database.md        # schema history
   local-only/             # ignored experiments, reports and sample materials
   app/                    # Flask app and routes
-    main.py               # course and import CLI, pywebview window planned
-    api.py                # /api/* routes
+    main.py               # course, import, search and local server CLI
+    api.py                # Flask workspace, courses, imports, media, history and search
   core/
     ingest/               # video.py, transcribe.py, pdf_text.py, chunker.py, importer.py
     search/               # embed.py, bm25.py, fusion.py, rerank.py, gate.py, pipeline.py
     llm/                  # cloud.py (provider-agnostic generate), validate.py
     db/                   # schema.sql, repo.py
     settings.py
-  ui/                     # static/ and templates/
+  ui/                     # templates/index.html, templates/icons.html, static/css/workspace.css and static/js/workspace.js
   eval/                   # questions_v1.csv, run_eval.py, metrics.py, results/
   tests/
   data/                   # gitignored: lecturelens.db, courses/, models/
@@ -78,12 +78,20 @@ cd C:\Projects\lecturelens
 .venv\Scripts\activate
 pytest -q                                   # run all tests
 python -m app.main                          # initialize local storage
+python -m app.main serve                    # local workspace and API at 127.0.0.1:5000
 python -m app.main list                     # show course IDs
 python -m app.main create "Python"           # create a course
 python -m app.main import 1 lecture.mp4      # use an existing course ID and local file
 python -m app.main status 1                  # inspect source progress and errors
-python -m eval.run_eval --questions eval/questions_v1.csv --config C
-python -m eval.run_eval --sweep             # threshold sweep
+python -m app.main index 1                   # rebuild both course indexes
+python -m app.main search 1 "ValueError" --mode keyword
+python -m app.main search 1 "How do I handle invalid input?" --mode semantic
+python -m app.main search 1 "How do I handle invalid input?" --mode hybrid
+python -m eval.run_eval --course 1 --questions eval/questions_v1.csv
+python -m eval.run_eval --course 1 --questions eval/questions_v1.csv --sweep --apply
+python -m app.main search 1 "What is ValueError?" --mode reranked
+
+python -m eval.run_eval --course 1 --questions eval/questions_v1.csv --all
 pip freeze > requirements.txt               # only after a verified working install
 ```
 
@@ -91,7 +99,7 @@ pip freeze > requirements.txt               # only after a verified working inst
 
 - Video chunks: whole Whisper phrases, 30 to 60 s windows, about 10 s overlap. Never cut a phrase.
 - PDF chunks: one per page; skip pages under 20 characters; split pages over 2,000 characters at paragraph breaks, same `page_no`.
-- Retrieval: 20 from each search, RRF k = 60, rerank 20, keep 5.
+- Retrieval: 20 from each search, RRF k = 60, rerank 20, consider up to 5. Use the shared citation selection in `pipeline.displayed` for live search, sweeps and evaluation.
 - Video jump: start 2 s before `start_sec`, never below 0.
 - Times stored as seconds (one decimal), shown as `mm:ss` or `h:mm:ss`. Pages are 1-based.
 - The not-found threshold belongs to one reranker model. If the model changes, the threshold is invalid until recalibrated.
@@ -106,6 +114,8 @@ pip freeze > requirements.txt               # only after a verified working inst
 - Validate media paths so a request can never read a file outside the data folder.
 - Log with the `logging` module. Never log API keys or full course text.
 - Long work (transcribing, embedding) runs in a background thread. Never block a Flask request on it.
+- Workspace uploads index and run a provisional course-specific sweep in the background. Keep a valid calibration on duplicate uploads. Retain saved passages and allow retries after failure. CLI batches still index separately.
+- POST /api/search submits one reranked search. Poll its Location with GET. Only the worker runs the pipeline and writes the decision. With explicit allow_preview, missing or stale calibration permits only a labelled preview with no history or decision. PDF citations follow FR-16 across distinct pages.
 - Each source is written to the database in one transaction so a crash leaves no half-written chunks.
 - Frontend JavaScript: plain `fetch`, no inline secrets, no external CDN (the app must work offline).
 - Comments explain why, not what. Do not leave dead code or commented-out blocks.
@@ -125,6 +135,7 @@ pip freeze > requirements.txt               # only after a verified working inst
 - Always report not-found accuracy together with the false-decline rate.
 - Every reported number carries its configuration, model names, threshold and question-set version.
 - Do not write evaluation questions that copy transcript sentences. Questions must use student wording.
+- Automatic term probes are provisional calibration inputs only. Keep them out of history and separate from human-written evaluation.
 
 ## 10. Data rules
 

@@ -1,4 +1,4 @@
-"""Development storage paths, independent of the shell's working directory."""
+"""Project-relative storage and validated database settings."""
 
 from dataclasses import dataclass, fields
 from pathlib import Path
@@ -8,6 +8,27 @@ DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 DATABASE = DATA_DIR / "lecturelens.db"
 COURSES_DIR = DATA_DIR / "courses"
 MODELS_DIR = DATA_DIR / "models"
+
+
+@dataclass(frozen=True)
+class SearchSettings:
+    """Candidate retrieval, rank fusion and preview limits."""
+
+    embedding_model: str = "qllama/bge-m3:latest"
+    dimensions: int = 1024
+    retrieval_depth: int = 20
+    batch_size: int = 4
+    rrf_k: int = 60
+    rerank_depth: int = 20
+    top_k: int = 5
+    reranker_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
+
+    def __post_init__(self):
+        if min(self.dimensions, self.retrieval_depth, self.batch_size,
+               self.rrf_k, self.rerank_depth, self.top_k) < 1:
+            raise ValueError("Search dimensions, depths, batch size and RRF k must be positive")
+        if self.top_k > self.rerank_depth:
+            raise ValueError("top_k cannot exceed rerank_depth")
 
 
 @dataclass(frozen=True)
@@ -30,9 +51,16 @@ class ImportSettings:
             raise ValueError("Unsupported Whisper model size")
 
 
+def _overrides(db: sqlite3.Connection, group: type) -> dict:
+    values = dict(db.execute("SELECT key, value FROM settings"))
+    return {f.name: f.type(values[f.name]) for f in fields(group) if f.name in values}
+
+
 def import_settings(db: sqlite3.Connection) -> ImportSettings:
     """Read only ingestion settings, leaving unrelated keys untouched."""
-    values = dict(db.execute("SELECT key, value FROM settings"))
-    return ImportSettings(**{
-        f.name: f.type(values[f.name]) for f in fields(ImportSettings) if f.name in values
-    })
+    return ImportSettings(**_overrides(db, ImportSettings))
+
+
+def search_settings(db: sqlite3.Connection) -> SearchSettings:
+    """Read course search defaults from local settings."""
+    return SearchSettings(**_overrides(db, SearchSettings))

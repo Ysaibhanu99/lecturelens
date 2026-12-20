@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>LectureLens</title>
+  <link rel="stylesheet" href="/static/css/workspace.css">
+  <script defer src="/static/js/workspace.js"></script>
+</head>
+<body>
+<!-- Editorial design developed with Unslop by Damir Sokolovsky (@heydamir), CC BY 4.0.
+     https://heydamir.design/unslop · https://creativecommons.org/licenses/by/4.0/ -->
+{% include "icons.html" %}
+{% macro icon(name) -%}
+<svg aria-hidden="true"><use href="#{{ name }}"/></svg>
+{%- endmacro %}
+{% macro heading(id, label) -%}
+<div class="split">
+  <h2 id="{{ id }}">{{ label }}</h2>
+  <button type="button" class="close" aria-label="Close">{{ icon("cancel") }}</button>
+</div>
+{%- endmacro %}
+<a class="skip" href="#question">Skip to search</a>
+<aside id="sidebar">
+  <div class="brand split">LectureLens<button class="mobile close" aria-label="Close sidebar">{{ icon("cancel") }}</button></div>
+  <h2 class="split">My courses<button id="new" aria-label="New course" title="New course">{{ icon("plus") }}</button></h2>
+  <ul id="courses"></ul>
+  <h2>Recent searches</h2>
+  <ul id="history"></ul>
+  <button class="settings" id="settings">Settings</button>
+</aside>
+<dialog id="drawer" aria-label="Courses and recent searches"></dialog>
+<main>
+  <header class="split">
+    <div class="context row">
+      <button class="mobile" id="menu" aria-label="Open sidebar">LectureLens</button>
+      <button id="home" title="Course materials"></button><small id="summary"></small>
+    </div>
+    <div class="tools row"><small>On this device</small>
+      <button class="add row" disabled>{{ icon("plus") }}Add material</button>
+    </div>
+  </header>
+  <div class="scroll" tabindex="0" aria-label="Course workspace">
+    <div class="page">
+      <div class="intro split"><h1 id="title">Loading courses…</h1><span class="meta" id="meta"></span></div>
+      <div id="status" role="status"></div>
+      <section id="library" hidden>
+        <button class="watch" id="start">Create a course</button>
+        <ul id="materials"></ul>
+      </section>
+      <section id="results" hidden>
+        <article class="lead">
+          <div>
+            <div class="file row"><span id="filename"></span><time id="location"></time></div>
+            <blockquote id="excerpt"></blockquote>
+            <button class="row watch" id="watch">{{ icon("play") }}<span></span></button>
+          </div>
+          <figure>
+            <button class="frame" id="frame">
+              <video muted playsinline preload="metadata" aria-hidden="true"></video>
+              <span id="fallback" hidden></span>
+            </button>
+            <div class="timeline"><small>00:00</small><div class="track" role="group" aria-label="Matching passages"></div><small id="duration"></small></div>
+          </figure>
+        </article>
+        <h2 class="more"></h2>
+        <div id="other"></div>
+      </section>
+    </div>
+  </div>
+  <footer class="page">
+    <form class="composer" id="search">
+      <label class="sr-only" for="question">Search this course</label>
+      <textarea id="question" rows="1" required disabled placeholder="What would you like to learn?"></textarea>
+      <div class="split">
+        <div class="row">
+          <button type="button" class="add row" aria-label="Add material" title="Add material" disabled>{{ icon("plus") }}</button>
+          <select class="course" id="picker" aria-label="Choose course" disabled></select>
+        </div>
+        <div class="row"><small id="count">0 / 500</small><button class="send" aria-label="Search" disabled>{{ icon("up") }}</button></div>
+      </div>
+    </form>
+  </footer>
+</main>
+<dialog id="create" aria-labelledby="create-title">
+  {{ heading("create-title", "New course") }}
+  <form id="create-form">
+    <label for="name">Course name</label>
+    <input id="name" required autofocus autocomplete="off">
+    <p role="alert"></p>
+    <button class="watch">Create course</button>
+  </form>
+</dialog>
+<dialog id="upload" aria-labelledby="upload-title">
+  {{ heading("upload-title", "Add material") }}
+  <p id="destination"></p>
+  <p>Choose a video or text PDF. LectureLens indexes the material and calibrates search on this device. This may take a few minutes.</p>
+  <form id="upload-form">
+    <input type="file" id="file" required aria-label="Select material" accept=".mp4,.mov,.mkv,.avi,.webm,.pdf">
+    <p id="progress" role="status"></p>
+    <button class="watch">Import file</button>
+  </form>
+</dialog>
+<dialog id="preferences" aria-labelledby="settings-title">
+  {{ heading("settings-title", "Local settings") }}
+  <p>Search and history stay on this computer. Cloud answers are off.</p>
+  <dl>
+    <dt>Transcription</dt><dd id="whisper_model"></dd>
+    <dt>Embedding model</dt><dd id="embedding_model"></dd>
+    <dt>Reranker</dt><dd id="reranker_model"></dd>
+  </dl>
+  <p role="alert"></p>
+</dialog>
+<dialog id="viewer" aria-labelledby="viewer-title">
+  {{ heading("viewer-title", "") }}
+  <div class="reader">
+    <video controls playsinline hidden></video>
+    <iframe title="PDF viewer" hidden></iframe>
+    <p id="transcript"></p>
+  </div>
+  <p role="alert"></p>
+  <a target="_blank" rel="noopener" hidden>Open PDF in a new tab</a>
+</dialog>
+<template id="cover">
+  <li class="lead">
+    <div>
+      <h2></h2>
+      <small></small>
+      <button class="watch row play">{{ icon("play") }}Play lecture</button>
+    </div>
+    <button class="frame"><video muted playsinline preload="metadata" aria-hidden="true"></video></button>
+  </li>
+</template>
+<template id="passage">
+  <button class="passage">
+    <span class="row">{{ icon("play") }}<span></span></span>
+    <span class="quote"></span>
+  </button>
+</template>
+</body>
+</html>

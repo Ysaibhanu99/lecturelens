@@ -1,1 +1,21 @@
 id,question,answerable,source,start_sec,end_sec,page,notes
+1,What does an unterminated string literal mean and how do I fix it?,yes,lecture.mp4,94.5,147.3,,AI draft
+2,Why should I plan for runtime errors even when the syntax is correct?,yes,lecture.mp4,168.3,194.0,,AI draft
+3,How do I get an actual number instead of text from input()?,yes,lecture.mp4,248.2,265.2,,AI draft
+4,Why does typing cat at a number prompt produce a ValueError?,yes,lecture.mp4,421.6,452.7,,AI draft
+5,How do try and except work together when an operation fails?,yes,lecture.mp4,536.0,565.2,,AI draft
+6,What could I miss if I catch every possible exception?,yes,lecture.mp4,722.6,780.6,,AI draft
+7,Should I include the print statement in the same try block as the conversion?,yes,lecture.mp4,811.5,846.9,,AI draft
+8,Why is x undefined even though I wrote an assignment for it?,yes,lecture.mp4,1062.5,1098.5,,AI draft
+9,When will the else branch of a try statement run?,yes,lecture.mp4,1153.6,1186.6,,AI draft
+10,How do I keep asking until I get a valid integer and then stop the loop?,yes,lecture.mp4,1451.3,1486.7,,AI draft
+11,Do I need a break before I return a value inside a loop?,yes,lecture.mp4,1976.5,2000.5,,AI draft
+12,Can I use pass to silently ignore a bad entry without printing an error?,yes,lecture.mp4,2145.9,2183.0,,AI draft
+13,How does Python tell which lines belong to a block without braces?,yes,lecture.mp4,2259.2,2293.2,,AI draft
+14,How can I reuse my integer reader with a different prompt for each variable?,yes,lecture.mp4,2540.6,2598.3,,AI draft
+15,How can I use a finally block to close a file even after an exception?,no,,,,,AI draft - cleanup with finally is absent
+16,How do I define my own exception class for invalid ages?,no,,,,,AI draft - custom exception classes are absent
+17,How do I catch ZeroDivisionError in a calculator?,no,,,,,AI draft - division by zero is absent
+18,How do I write a traceback to a log file for debugging?,no,,,,,AI draft - traceback logging is absent
+19,Can a regular expression validate a phone number before conversion?,no,,,,,AI draft - regular expressions are absent
+20,How does a blockchain reach consensus?,no,,,,,AI draft - unrelated subject
