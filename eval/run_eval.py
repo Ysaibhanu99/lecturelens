@@ -2,6 +2,7 @@
 
 import argparse
 from collections import Counter
+from collections.abc import Callable
 from contextlib import closing
 import csv
 from hashlib import sha256
@@ -99,7 +100,8 @@ def _term_probes(passages: list[repo.Passage]) -> list[dict]:
     return questions
 
 
-def auto_calibrate(db: sqlite3.Connection, course_id: int) -> bool:
+def auto_calibrate(db: sqlite3.Connection, course_id: int,
+                   progress: Callable[[int, int], None] | None = None) -> bool:
     """Keep valid calibrations. Otherwise sweep local probes for the updated course."""
     passages = repo.passages(db, course_id)
     if not passages:
@@ -117,7 +119,7 @@ def auto_calibrate(db: sqlite3.Connection, course_id: int) -> bool:
     positives = sum(q["answerable"] == "yes" for q in questions)
     if positives < 2 or len(questions) - positives < 4:
         return False
-    report = _measure(db, course_id, passages, questions, "auto_terms_v1", True)
+    report = _measure(db, course_id, passages, questions, "auto_terms_v1", True, progress)
     if report["not_found_accuracy"] <= report["false_decline_rate"]:
         return False
     with repo.course_lock(repo.course_folder(db, course_id)):
@@ -128,7 +130,8 @@ def auto_calibrate(db: sqlite3.Connection, course_id: int) -> bool:
 
 
 def _measure(db: sqlite3.Connection, course_id: int, passages: list[repo.Passage],
-             questions: list[dict], name: str, sweep: bool) -> dict:
+             questions: list[dict], name: str, sweep: bool,
+             progress: Callable[[int, int], None] | None = None) -> dict:
     labelled = [q for q in questions if q["answerable"] == "yes"]
     for row in labelled:
         if not any(overlaps(row, passage) for passage in passages):
@@ -173,6 +176,8 @@ def _measure(db: sqlite3.Connection, course_id: int, passages: list[repo.Passage
                 if not ranked:
                     raise ValueError("No reranker candidates for calibration")
                 scores[row["id"]] = ranked[0].score
+                if progress:
+                    progress(len(scores), len(questions))
                 if row["answerable"] == "yes":
                     reranked[row["id"]] = first_hit(row, ranked)
                     candidates_by_id[row["id"]] = (candidates, ranked)

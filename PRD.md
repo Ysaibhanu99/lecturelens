@@ -272,17 +272,23 @@ The current `eval/questions_v1.csv` contains AI-drafted development probes. Thei
 |---|---|
 | GET / | Local search workspace with a bottom question box and course picker |
 | GET and POST /api/courses | List and create courses |
+| PATCH /api/courses/{id} | Rename a course |
 | GET /api/courses/{id}/history | List up to eight distinct recent questions in that course |
-| DELETE /api/courses/{id} | Delete a course with all its data |
+| DELETE /api/courses/{id} | Confirm deletion of a course and its local data |
+| DELETE /api/courses/{id}/sources/{source_id} | Confirm removal of one material and refresh search |
+| POST /api/courses/{id}/rebuild | Start search index and calibration repair |
 | POST /api/courses/{id}/sources | Upload one file per request and start background import |
 | GET /api/imports/{job_id} | Poll for completion, duplicate or import failure |
 | GET /api/courses/{id}/sources | List sources with status and progress |
 | POST /api/search | Validate course_id and question, start background search and return HTTP 202 with job_id and a Location header |
 | GET /api/search/{job_id} | Return HTTP 202 while running, then HTTP 200 with outcome and cited results or a separate error status |
 | GET /api/media/{source_id} | Stream the video or PDF with range support |
-| GET and PUT /api/settings | Read and change settings |
+| GET /api/media/{source_id}/pages/{number} | Render a single PDF page for the reader |
+| GET /api/health | Identify the local LectureLens server |
+| GET /api/status?course_id={id} | Check Ollama and course search readiness |
+| GET /api/settings | Read local model settings |
 
-The [local workspace](README.md#local-api) supports course creation, imports, course history, search, media and read-only model settings. Course deletion and settings changes via HTTP are planned. Uploads index and calibrate automatically. If calibration is incomplete, the workspace requests labelled preview suggestions without a decision or history entry. PDF page jumps need separate verification in the future desktop window. The server binds only to 127.0.0.1. Polling must never rerun the search or add another history entry. A setup failure must never return a not_found outcome.
+The [local workspace](README.md#local-api) runs in a browser or a Windows WebView2 window. The desktop launcher reuses a running LectureLens server or starts its own on 127.0.0.1. Appearance defaults to System and the workspace remembers Light or Dark overrides and the last selected course locally. Course and material deletion require confirmation. Uploads index and calibrate automatically. If calibration is incomplete, the workspace requests labelled preview suggestions without a decision or history entry. Polling must never rerun the search or add another history entry. A setup failure must never return a not_found outcome.
 
 ## 11. Milestones
 
@@ -325,7 +331,7 @@ Order rules: do not start P4 before P2 has real numbers, and do not start P5 bef
 | A-05 | Chunk size, overlap and retrieval depth are starting values to tune in P2 on the evaluation set | Open |
 | A-06 | Effort estimates assume one active developer, although the abstract lists eight team members | Noted |
 | A-07 | The cloud provider is not chosen; the code uses one provider-agnostic function | Open |
-| A-08 | PDF page jump inside the desktop window is not yet verified | Open |
+| A-08 | Verified a citation jump to page 3 of a four-page test PDF in Windows WebView2 | Verified |
 
 ## 14. Definition of Done
 

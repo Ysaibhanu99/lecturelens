@@ -2,11 +2,15 @@
 
 LectureLens is a Windows study tool in development. Search a course's recorded lectures and text PDFs in plain English to find a video timestamp or PDF page. If the course has no strong match, the response is “This wasn't covered in your material.”
 
-**Phase 3 — local workspace.** The browser interface uses the Flask API to create courses, import materials, search prepared courses and open cited video passages and PDF pages. Desktop packaging and optional cloud answers are still planned.
+**Phase 3 — Windows desktop workspace.** The desktop and browser share the same local Flask API and course library. An installer and optional cloud answers are still planned.
 
 ## Start here
 
-On a configured machine, open PowerShell in the project folder and run
+On a configured Windows machine, **double-click [LectureLens.pyw](LectureLens.pyw)**. The launcher uses the project's virtual environment and Microsoft Edge WebView2. It opens one desktop window and starts the local service, or reuses a running LectureLens development server. Closing the window stops only the server started by that window. If Windows has no Python file association, run `.\.venv\Scripts\python.exe -m app.desktop` from the project folder.
+
+**Settings → Appearance** follows Windows by default. Choose Light or Dark to override it. The desktop profile remembers the theme and last selected course across launches. Browser preferences are separate.
+
+For development checks, open PowerShell in the project folder and run
 
 ```powershell
 .\.venv\Scripts\python.exe -m app.main
@@ -29,17 +33,25 @@ Open [LectureLens](http://127.0.0.1:5000/) in Edge. The server listens only on `
 - Use **Add material** to import a local video or text PDF. The upload job rebuilds both course indexes and automatically calibrates search in the background. Wait for **Search is ready**. Local Ollama and the cached reranker must be available.
 - If calibration cannot finish, **Search preview** shows suggestions without recording a decision. Choosing the same file again retries incomplete setup and reuses stored passages. A duplicate with a current calibration skips the sweep.
 - Ask a question at the bottom. Enter submits, Shift+Enter adds a line. Selecting a recent question fills the box for editing. Only a submitted search updates history.
-- Select a timestamp, timeline marker or **Play passage** to start two seconds before the match. The viewer displays the full stored passage. PDF citations open using the browser’s PDF viewer and a one-based page number. Escape closes the viewer.
-- Settings shows the configured local model names. Editing settings, renaming and deleting courses remain outside the workspace.
+- Select a timestamp, timeline marker or **Play passage** to start up to two seconds before the match. PDF citations open on the cited page. Use the page arrows and zoom controls to explore the PDF, or open the original for text selection. Match arrows move between search results. Escape closes the viewer.
+- Open **…** beside the course name to rename or delete the course. **Remove** beside a file deletes its managed copy and passages, then rebuilds search for the remaining material. Both destructive actions require confirmation. Original files outside LectureLens stay untouched.
+- **Settings** shows Ollama availability, model names, indexed passages, calibration and storage for the selected course. Use **Repair search index and calibration** to rebuild from saved passages and retry incomplete calibration without retranscribing. A current calibration is preserved.
 
 | Request | JSON body | Response |
 | --- | --- | --- |
 | GET `/api/courses` | | `courses` with `course_id` and `name` |
 | POST `/api/courses` | `{"name":"Python"}` | 201 with the new course ID and trimmed name |
+| PATCH `/api/courses/1` | `{"name":"Algorithms"}` | Renamed course |
+| DELETE `/api/courses/1` | `{"confirmed":true}` | Removes the course, its managed files, indexes and history |
+| DELETE `/api/courses/1/sources/2` | `{"confirmed":true}` | 202 with a rebuild job ID |
+| POST `/api/courses/1/rebuild` | `{}` | 202 with a rebuild job ID |
 | GET `/api/courses/1/sources` | | `sources` with file names, IDs, types, status, progress, error messages and ready video durations |
 | POST `/api/courses/1/sources` | One multipart `file` with header `X-LectureLens: upload` | 202 with import `job_id` |
-| GET `/api/imports/{job_id}` | | 202 through calibration, then `source_id`, `duplicate` and `calibrated`. A 503 after import means indexing needs a retry. |
+| GET `/api/imports/{job_id}` | | 202 with the current stage, then `calibrated`. Uploads also return `source_id` and `duplicate`. An empty rebuild returns `empty: true`. |
 | GET `/api/media/{source_id}` | | Managed MP4 or PDF with byte ranges |
+| GET `/api/media/{source_id}/pages/3` | | Locally rendered PNG for page 3 of a ready PDF |
+| GET `/api/health` | | Plain text service name for the launcher |
+| GET `/api/status?course_id=1` | | Ollama availability, index and calibration status and course storage in bytes |
 | GET `/api/courses/1/history` | | Up to eight recent distinct questions for the selected course |
 | GET `/api/settings` | | Configured local model names |
 | POST `/api/search` | `{"course_id":1,"question":"What is ValueError?"}` | 202 with `job_id` and a `Location` header |

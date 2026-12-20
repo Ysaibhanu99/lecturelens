@@ -52,11 +52,13 @@ lecturelens/
   pytest.ini              # collect tests under tests/
   requirements.txt        # pinned, from pip freeze
   start.bat               # opens the venv
+  LectureLens.pyw         # Windows launcher using the project venv
   docs/database.md        # schema history
   docs/day-08.md          # local workspace and automatic calibration
   local-only/             # ignored experiments, reports and sample materials
   app/                    # Flask app and routes
     main.py               # course, import, search and local server CLI
+    desktop.py            # local server lifecycle and WebView2 window
     api.py                # Flask workspace, courses, imports, media, history and search
   core/
     ingest/               # video.py, transcribe.py, pdf_text.py, chunker.py, importer.py
@@ -67,7 +69,7 @@ lecturelens/
   ui/                     # templates/index.html, templates/icons.html, static/css/workspace.css and static/js/workspace.js
   eval/                   # questions_v1.csv, run_eval.py, metrics.py, results/
   tests/
-  data/                   # gitignored: lecturelens.db, courses/, models/
+  data/                   # gitignored: lecturelens.db, courses/, models/, webview/
 ```
 
 ## 5. Commands
@@ -80,6 +82,7 @@ cd C:\Projects\lecturelens
 pytest -q                                   # run all tests
 python -m app.main                          # initialize local storage
 python -m app.main serve                    # local workspace and API at 127.0.0.1:5000
+python -m app.desktop                       # Windows desktop workspace
 python -m app.main list                     # show course IDs
 python -m app.main create "Python"           # create a course
 python -m app.main import 1 lecture.mp4      # use an existing course ID and local file

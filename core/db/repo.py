@@ -131,6 +131,39 @@ def delete_course(db: sqlite3.Connection, course_id: int, *, confirmed: bool) ->
             shutil.rmtree(retired)
 
 
+def remove_source(db: sqlite3.Connection, course_id: int, source_id: int, *, confirmed: bool) -> None:
+    """Retire the managed copy and index together, restoring both on rollback."""
+    if not confirmed:
+        raise ValueError("Source removal requires confirmation")
+    course = course_folder(db, course_id)
+    with course_lock(course):
+        folder = course / str(source_id)
+        index = course / "search.zip"
+        if folder.resolve() != folder or index.resolve() != index:
+            raise ValueError("Unsafe source storage path")
+        retired = course / f".del-{uuid4().hex}"
+        moved = []
+        try:
+            with db:
+                if not db.execute("DELETE FROM sources WHERE course_id=? AND source_id=?",
+                                  (course_id, source_id)).rowcount:
+                    raise ValueError("Unknown material")
+                db.execute("DELETE FROM settings WHERE key=?", (f"calibration:{course_id}",))
+                db.execute("""UPDATE chunks SET index_pos=NULL WHERE source_id IN
+                              (SELECT source_id FROM sources WHERE course_id=?)""", (course_id,))
+                for path in (folder, index):
+                    if path.exists():
+                        retired.mkdir(exist_ok=True)
+                        path.rename(retired / path.name)
+                        moved.append(path)
+        except (OSError, sqlite3.Error):
+            for path in reversed(moved):
+                (retired / path.name).rename(path)
+            raise
+        if moved:
+            shutil.rmtree(retired)
+
+
 def save_chunks(db: sqlite3.Connection, source_id: int, chunks: list[Chunk],
                 duration: float | None, page_count: int | None) -> None:
     """Commit complete chunks and the ready state in a single transaction."""

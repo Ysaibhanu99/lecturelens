@@ -66,6 +66,35 @@ def build_index(db: sqlite3.Connection, course_id: int,
         return index.ntotal
 
 
+def index_status(db: sqlite3.Connection, course_id: int, digest: str | None) -> dict:
+    """Check the stored index and calibration without embedding a question."""
+    rows = repo.passages(db, course_id)
+    settings = search_settings(db)
+    info = {"passages": len(rows), "indexed": 0, "calibration": "No material" if not rows else "Rebuild needed"}
+    if not rows:
+        return info
+    path = repo.course_folder(db, course_id) / "search.zip"
+    if path.resolve() != path:
+        return info
+    try:
+        with ZipFile(path) as bundle:
+            meta = json.loads(bundle.read("manifest.json"))
+        if (meta["course"] != course_id or meta["fingerprint"] != fingerprint(rows)
+                or meta["model"] != settings.embedding_model or (digest and meta["digest"] != digest)):
+            return info
+        info["indexed"] = len(rows)
+        version = rerank.revision(settings.reranker_model)
+        saved = gate.calibration(db, course_id, gate.calibration_key(settings, version, meta))
+        info["calibration"] = "Automatic" if saved["question_set"] == "auto_terms_v1" else "Labelled"
+    except gate.CalibrationRequired:
+        info["calibration"] = "Preview only"
+    except SearchSetupError:
+        info["calibration"] = "Reranker unavailable"
+    except (BadZipFile, OSError, KeyError, TypeError, ValueError):
+        pass
+    return info
+
+
 def rerank_candidates(question: str, candidates: list[Candidate], model: str,
                       version: str) -> list[Candidate]:
     """Keep the full ranked list for evaluating the gate before display limits."""

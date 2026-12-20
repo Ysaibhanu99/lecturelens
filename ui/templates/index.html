@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>LectureLens</title>
+  <script>document.documentElement.dataset.theme = localStorage.getItem("theme") || "system";</script>
   <link rel="stylesheet" href="/static/css/workspace.css">
   <script defer src="/static/js/workspace.js"></script>
 </head>
@@ -34,9 +35,11 @@
   <header class="split">
     <div class="context row">
       <button class="mobile" id="menu" aria-label="Open sidebar">LectureLens</button>
-      <button id="home" title="Course materials"></button><small id="summary"></small>
+      <div class="row course-name"><button id="home" title="Course materials"></button>
+        <button id="manage" hidden aria-label="Manage course" title="Manage course">{{ icon("more") }}</button>
+      </div><small id="summary"></small>
     </div>
-    <div class="tools row"><small>On this device</small>
+    <div class="tools row"><small id="connection">On this device</small>
       <button class="add row" disabled>{{ icon("plus") }}Add material</button>
     </div>
   </header>
@@ -91,6 +94,23 @@
     <button class="watch">Create course</button>
   </form>
 </dialog>
+<dialog id="manage-course" aria-labelledby="manage-title">
+  {{ heading("manage-title", "Manage course") }}
+  <form id="rename-form">
+    <label for="rename">Course name</label>
+    <input id="rename" required autofocus autocomplete="off">
+    <p role="alert"></p>
+    <div class="split"><button type="button" class="danger" id="delete-course">Delete course</button>
+      <button class="watch">Save changes</button></div>
+  </form>
+</dialog>
+<dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="consequence">
+  {{ heading("confirm-title", "Confirm removal") }}
+  <p id="consequence"></p>
+  <p role="alert"></p>
+  <div class="split"><button id="keep" autofocus>Cancel</button>
+    <button class="watch destructive" id="remove">Remove</button></div>
+</dialog>
 <dialog id="upload" aria-labelledby="upload-title">
   {{ heading("upload-title", "Add material") }}
   <p id="destination"></p>
@@ -104,22 +124,57 @@
 <dialog id="preferences" aria-labelledby="settings-title">
   {{ heading("settings-title", "Local settings") }}
   <p>Search and history stay on this computer. Cloud answers are off.</p>
+  <div class="split appearance"><label for="theme">Appearance</label>
+    <select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
+  </div>
   <dl>
+    <dt>Ollama</dt><dd id="ollama"></dd>
     <dt>Transcription</dt><dd id="whisper_model"></dd>
     <dt>Embedding model</dt><dd id="embedding_model"></dd>
     <dt>Reranker</dt><dd id="reranker_model"></dd>
   </dl>
+  <section id="course-status" hidden>
+    <h3></h3>
+    <dl>
+      <dt>Indexed passages</dt><dd id="indexed"></dd>
+      <dt>Calibration</dt><dd id="calibration"></dd>
+      <dt>Course storage</dt><dd id="storage"></dd>
+    </dl>
+    <button class="add-action" id="rebuild">Repair search index and calibration</button>
+  </section>
+  <p id="recovery" role="status"></p>
   <p role="alert"></p>
 </dialog>
 <dialog id="viewer" aria-labelledby="viewer-title">
   {{ heading("viewer-title", "") }}
   <div class="reader">
     <video controls playsinline hidden></video>
-    <iframe title="PDF viewer" hidden></iframe>
+    <div id="pdf" hidden>
+      <div class="pdf-toolbar split">
+        <div class="row">
+          <button id="page-prev" aria-label="Previous page">{{ icon("prev") }}</button>
+          <span id="page-label" aria-live="polite"></span>
+          <button id="page-next" aria-label="Next page">{{ icon("next") }}</button>
+        </div>
+        <div class="row">
+          <button id="zoom-out" aria-label="Zoom out">{{ icon("minus") }}</button>
+          <button id="fit" title="Fit to width">100%</button>
+          <button id="zoom-in" aria-label="Zoom in">{{ icon("plus") }}</button>
+        </div>
+      </div>
+      <div id="sheet" tabindex="0" aria-label="PDF page"><img alt=""></div>
+    </div>
     <p id="transcript"></p>
   </div>
   <p role="alert"></p>
-  <a target="_blank" rel="noopener" hidden>Open PDF in a new tab</a>
+  <div class="split viewer-actions">
+    <a target="_blank" rel="noopener" hidden>Open original PDF</a>
+    <div id="matches" class="row" hidden>
+      <button id="match-prev" aria-label="Previous match">{{ icon("prev") }}</button>
+      <span aria-live="polite"></span>
+      <button id="match-next" aria-label="Next match">{{ icon("next") }}</button>
+    </div>
+  </div>
 </dialog>
 <template id="cover">
   <li class="lead">

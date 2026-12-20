@@ -10,12 +10,12 @@ let current = null;
 let searching = false;
 let uploading = false;
 
-async function api(url, body) {
+async function api(url, body, method = "POST") {
   const options = {};
   if (body instanceof FormData) {
     Object.assign(options, {method: "POST", headers: {"X-LectureLens": "upload"}, body});
   } else if (body) {
-    Object.assign(options, {method: "POST", headers: {"Content-Type": "application/json"},
+    Object.assign(options, {method, headers: {"Content-Type": "application/json"},
       body: JSON.stringify(body)});
   }
   const response = await fetch(url, options);
@@ -82,6 +82,9 @@ function addCourse({course_id, name}) {
 
 async function selectCourse(id) {
   const course = current = {id, sources: [], questions: []};
+  $("#manage").hidden = !id;
+  if (id) localStorage.setItem("lastCourse", id);
+  else localStorage.removeItem("lastCourse");
   picker.value = String(id);
   picker.disabled = !id;
   course.name = picker.selectedOptions[0]?.text || "My courses";
@@ -143,7 +146,17 @@ function sourceStatus(source) {
   if (source.status === "processing") return "Processing · " + Math.round(source.progress * 100) + "%";
   if (source.status === "failed") return source.error_message || "Import failed";
   if (source.status !== "ready") return "Waiting to import";
-  return source.duration_sec ? "Video · " + time(source.duration_sec) : "PDF";
+  return source.duration_sec ? "Video · " + time(source.duration_sec) :
+    source.page_count ? "PDF · " + plural(source.page_count, "page") : "PDF";
+}
+
+function removeButton(source) {
+  const button = document.createElement("button");
+  button.className = "remove-source";
+  button.textContent = "Remove";
+  button.setAttribute("aria-label", "Remove " + source.file_name);
+  button.onclick = () => confirmRemoval(source);
+  return button;
 }
 
 function showLibrary() {
@@ -168,6 +181,7 @@ function showLibrary() {
     still.onerror = () => { frame.hidden = true; };
     still.src = "/api/media/" + featured.source_id + "#t=" + featured.duration_sec / 10;
     frame.onclick = cover.querySelector(".watch").onclick = () => openMedia(featured);
+    cover.querySelector("small").append(removeButton(featured));
     $("#materials").append(cover);
   }
   for (const source of current.sources) {
@@ -179,30 +193,71 @@ function showLibrary() {
     const detail = document.createElement("small");
     detail.textContent = sourceStatus(source);
     text.append(detail);
-    row.append(text);
+    const actions = document.createElement("div");
+    actions.className = "row";
+    row.append(text, actions);
     if (source.status === "ready") {
       const open = document.createElement("button");
       open.textContent = source.type === "pdf" ? "Open PDF" : "Play lecture";
       open.onclick = () => openMedia(source);
-      row.append(open);
+      actions.append(open);
     }
+    actions.append(removeButton(source));
     $("#materials").append(row);
   }
 }
 
-function openMedia(item) {
+function openMedia(item, hits = []) {
   const url = "/api/media/" + item.source_id;
   const pdf = (item.source_type || item.type) === "pdf";
-  const frame = $("#viewer iframe");
   const link = $("#viewer a");
-  $("#viewer-title").textContent = item.file_name + (item.snippet ? " · " + locationText(item) : "");
+  $("#viewer-title").textContent = item.file_name + (!pdf && item.snippet ? " · " + locationText(item) : "");
   $("#transcript").textContent = item.snippet || "";
+  $("#transcript").scrollTop = 0;
   $("#viewer [role=alert]").textContent = "";
-  frame.hidden = link.hidden = !pdf;
+  $("#pdf").hidden = link.hidden = !pdf;
+  player.pause();
   player.hidden = pdf;
-  viewer.showModal();
+  if (!viewer.open) viewer.showModal();
+  const position = hits.indexOf(item);
+  $("#matches").hidden = hits.length < 2;
+  $("#matches span").textContent = "Match " + (position + 1) + " of " + hits.length;
+  $("#match-prev").disabled = position <= 0;
+  $("#match-next").disabled = position >= hits.length - 1;
+  $("#match-prev").onclick = () => openMedia(hits[position - 1], hits);
+  $("#match-next").onclick = () => openMedia(hits[position + 1], hits);
   if (pdf) {
-    link.href = frame.src = url + "#page=" + (item.page_no || 1);
+    const total = current.sources.find(s => s.source_id === item.source_id)?.page_count || item.page_no || 1;
+    const image = $("#sheet img");
+    let page = item.page_no || 1;
+    let zoom = 100;
+    function resize(value) {
+      zoom = value;
+      image.style.width = zoom + "%";
+      $("#fit").textContent = zoom + "%";
+      $("#zoom-in").disabled = zoom >= 300;
+      $("#zoom-out").disabled = zoom <= 50;
+    }
+    function navigate(number) {
+      page = number;
+      link.href = url + "#page=" + page;
+      $("#viewer [role=alert]").textContent = "";
+      $("#page-label").textContent = "Page " + page + " of " + total;
+      $("#page-prev").disabled = page === 1;
+      $("#page-next").disabled = page >= total;
+      $("#sheet").scrollTo(0, 0);
+      image.alt = item.file_name + ", page " + page;
+      image.src = url + "/pages/" + page;
+      $("#transcript").textContent = page === item.page_no ? item.snippet : "";
+    }
+    image.onerror = () => { $("#viewer [role=alert]").textContent = "Page unavailable. Open the original PDF."; };
+    $("#page-prev").onclick = () => navigate(page - 1);
+    $("#page-next").onclick = () => navigate(page + 1);
+    $("#zoom-in").onclick = () => resize(zoom + 25);
+    $("#zoom-out").onclick = () => resize(zoom - 25);
+    $("#fit").onclick = () => resize(100);
+    resize(100);
+    navigate(page);
   } else {
     player.src = url;
     player.currentTime = Math.max(0, (item.start_sec || 0) - 2);
@@ -218,7 +273,8 @@ viewer.onclose = () => {
   player.pause();
   player.removeAttribute("src");
   player.load();
-  $("#viewer iframe").removeAttribute("src");
+  $("#sheet img").onerror = null;
+  $("#sheet img").removeAttribute("src");
 };
 
 // Show a short verbatim extract here. The viewer keeps the entire stored passage.
@@ -270,7 +326,7 @@ function displayResults(hits) {
   $("#watch span").textContent = pdf ? "Open page" : "Play passage";
   $("#watch").classList.toggle("play", !pdf);
   $("#watch svg").toggleAttribute("hidden", pdf);
-  $("#watch").onclick = $("#frame").onclick = () => openMedia(first);
+  $("#watch").onclick = $("#frame").onclick = () => openMedia(first, hits);
   $("#frame").setAttribute("aria-label", "Open " + first.file_name + " · " + locationText(first));
   preview.hidden = pdf;
   $("#fallback").hidden = !pdf;
@@ -292,7 +348,7 @@ function displayResults(hits) {
         mark.classList.toggle("current", hit === first);
         mark.title = "Play at " + time(hit.start_sec);
         mark.setAttribute("aria-label", mark.title);
-        mark.onclick = () => openMedia(hit);
+        mark.onclick = () => openMedia(hit, hits);
         $(".track").append(mark);
       }
     }
@@ -307,7 +363,7 @@ function displayResults(hits) {
     button.querySelector("svg").toggleAttribute("hidden", hit.source_type === "pdf");
     button.classList.toggle("play", hit.source_type === "video");
     button.querySelector(".quote").textContent = (sources > 1 ? hit.file_name + " · " : "") + excerpt(hit, hits);
-    button.onclick = () => openMedia(hit);
+    button.onclick = () => openMedia(hit, hits);
     $("#other").append(button);
   }
 }
@@ -375,6 +431,78 @@ $("#create-form").onsubmit = async event => {
   }
 };
 
+$("#manage").onclick = () => {
+  $("#rename").value = current.name;
+  $("#manage-course [role=alert]").textContent = "";
+  $("#manage-course").showModal();
+};
+$("#rename-form").onsubmit = async event => {
+  event.preventDefault();
+  const id = current.id;
+  try {
+    const {name} = await api("/api/courses/" + id, {name: $("#rename").value}, "PATCH");
+    picker.querySelector('option[value="' + id + '"]').text = name;
+    $('#courses button[data-id="' + id + '"]').textContent = name;
+    if (current.id === id) {
+      current.name = name;
+      $("#home").textContent = name;
+    }
+    $("#manage-course").close();
+  } catch (error) {
+    $("#manage-course [role=alert]").textContent = error.message;
+  }
+};
+
+async function waitForImport(job, update) {
+  while (job.job_id) {
+    if (job.stage) update(job.stage);
+    await pause(500);
+    job = await api("/api/imports/" + job.job_id);
+  }
+  return job;
+}
+
+function confirmRemoval(source) {
+  const course = current;
+  const dialog = $("#confirm");
+  const submit = $("#remove");
+  $("#manage-course").close();
+  $("#confirm-title").textContent = source ? "Remove material?" : "Delete course?";
+  $("#consequence").textContent = (source ?
+    "Remove “" + source.file_name + "” from " + course.name + " and rebuild search?" :
+    "Delete “" + course.name + "”, including its materials, index and search history?") +
+    " Original files outside LectureLens will stay on this computer. This cannot be undone.";
+  $("#confirm [role=alert]").textContent = "";
+  submit.textContent = source ? "Remove material" : "Delete course";
+  submit.onclick = async () => {
+    if (submit.disabled || course !== current) return;
+    submit.disabled = true;
+    const url = "/api/courses/" + course.id + (source ? "/sources/" + source.source_id : "");
+    try {
+      const job = await api(url, {confirmed: true}, "DELETE");
+      dialog.close();
+      if (!source) {
+        location.reload();
+        return;
+      }
+      await selectCourse(course.id);
+      const updated = current;
+      const report = message => { if (updated === current) status(message); };
+      report("Material removed. Updating search…");
+      const result = await waitForImport(job, report);
+      report(result.empty ? "Material removed." : result.calibrated ? "Search is ready." : "Search preview is available.");
+    } catch (error) {
+      if (dialog.open) $("#confirm [role=alert]").textContent = error.message;
+      else if (current.id === course.id) status(error.message, true);
+    } finally {
+      submit.disabled = false;
+    }
+  };
+  dialog.showModal();
+}
+$("#keep").onclick = () => $("#confirm").close();
+$("#delete-course").onclick = () => confirmRemoval();
+
 function showUpload() {
   if (!uploading) {
     $("#upload-form").reset();
@@ -397,17 +525,10 @@ $("#upload-form").onsubmit = async event => {
   $("#upload-form button").disabled = $("#file").disabled = true;
   progress.textContent = "Copying " + file.name + "…";
   try {
-    let job = await api(url, body);
-    while (job.job_id) {
-      await pause(800);
-      job = await api("/api/imports/" + job.job_id);
-      if (job.job_id) {
-        const {sources} = await api(url);
-        const source = sources.find(s => s.file_name === file.name);
-        progress.textContent = source?.status === "ready" ? "Indexing and calibrating search…" :
-          source?.status === "processing" ? sourceStatus(source) : "Preparing file…";
-      }
-    }
+    const job = await waitForImport(await api(url, body), message => {
+      progress.textContent = message;
+      if (course === current && !$("#upload").open) status(message);
+    });
     const saved = job.duplicate ? "This file is already in the course." : "Imported and indexed.";
     progress.textContent = saved + (job.calibrated ? " Search is ready." :
       " Calibration is incomplete. You can preview matches or choose the same file to retry.");
@@ -424,12 +545,53 @@ $("#upload-form").onsubmit = async event => {
   }
 };
 
+$("#theme").value = document.documentElement.dataset.theme;
+$("#theme").onchange = event => {
+  document.documentElement.dataset.theme = event.target.value;
+  localStorage.setItem("theme", event.target.value);
+};
+
+async function readiness(id) {
+  const info = await api("/api/status" + (id ? "?course_id=" + id : ""));
+  $("#connection").textContent = info.available ? "On this device" : "Check Ollama in Settings";
+  $("#ollama").textContent = info.ollama;
+  if (!id || current?.id !== id) return;
+  $("#indexed").textContent = info.indexed + " of " + info.passages;
+  $("#calibration").textContent = info.calibration;
+  $("#storage").textContent = (info.storage_bytes / 1048576).toLocaleString(undefined,
+    {maximumFractionDigits: 2}) + " MB";
+  $("#rebuild").disabled = !info.available || !info.passages || rebuilding;
+}
+
+let rebuilding = false;
+$("#rebuild").onclick = async () => {
+  const id = current.id;
+  const message = $("#recovery");
+  $("#rebuild").disabled = rebuilding = true;
+  message.textContent = "Preparing search…";
+  try {
+    const job = await api("/api/courses/" + id + "/rebuild", {});
+    const result = await waitForImport(job, stage => { message.textContent = stage; });
+    message.textContent = result.calibrated ? "Search is ready." : "Search preview only. Try adding more material.";
+  } catch (error) {
+    message.textContent = error.message;
+  } finally {
+    rebuilding = false;
+    readiness(current.id).catch(error => { message.textContent = error.message; });
+  }
+};
+
 $("#settings").onclick = async () => {
   drawer.close();
   $("#preferences").showModal();
+  $("#course-status").hidden = !current?.id;
+  $("#course-status h3").textContent = current?.name || "";
+  $("#rebuild").disabled = true;
+  if (!rebuilding) $("#recovery").textContent = "";
+  for (const key of ["indexed", "calibration", "storage", "ollama"]) $("#" + key).textContent = "Checking…";
   $("#preferences [role=alert]").textContent = "";
   try {
-    const settings = await api("/api/settings");
+    const [settings] = await Promise.all([api("/api/settings"), readiness(current?.id)]);
     for (const key of ["whisper_model", "embedding_model", "reranker_model"]) {
       $("#" + key).textContent = settings[key];
     }
@@ -455,10 +617,12 @@ async function init() {
   try {
     const {courses} = await api("/api/courses");
     courses.forEach(addCourse);
-    await selectCourse(courses[0]?.course_id);
+    const last = Number(localStorage.getItem("lastCourse"));
+    await selectCourse(courses.find(c => c.course_id === last)?.course_id ?? courses[0]?.course_id);
   } catch (error) {
     reset("Could not load courses");
     status(error.message, true);
   }
 }
 init();
+readiness().catch(() => { $("#connection").textContent = "Check local server"; });

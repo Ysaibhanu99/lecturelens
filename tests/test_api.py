@@ -138,6 +138,12 @@ def test_background_upload_duplicate_and_validation(client, course, monkeypatch)
     assert course.execute("SELECT page_no FROM chunks WHERE source_id=?", (source,)).fetchall() == [(2,)]
     with client.get(f"/api/media/{source}") as pdf:
         assert pdf.mimetype == "application/pdf" and pdf.data == content
+    first = client.get(f"/api/media/{source}/pages/1")
+    second = client.get(f"/api/media/{source}/pages/2")
+    assert first.mimetype == second.mimetype == "image/png"
+    assert first.data != second.data
+    for number in (0, 3):
+        assert client.get(f"/api/media/{source}/pages/{number}").status_code == 404
     assert client.get("/api/imports/missing").status_code == 404
 
 
@@ -225,6 +231,55 @@ def test_course_validation_and_browser_isolation(client):
     assert "Import" in finish(client, submit(client)).json["error"]
 
 
+def test_course_management_requires_confirmation_and_rejects_cross_origin(client, course):
+    url = "/api/courses/1"
+    assert client.patch(url, json={"name": " "}).status_code == 400
+    assert client.patch(url, json={"name": "Other"}).status_code == 409
+    assert client.patch(url, json={"name": " Algorithms "}).json["name"] == "Algorithms"
+    assert client.delete(url, json={"confirmed": 1}).status_code == 400
+    assert client.delete(url, json={"confirmed": True}, headers={"Origin": "https://outside.example"}).status_code == 403
+    assert client.delete(url + "/sources/3", json={"confirmed": True}).status_code == 404
+    assert client.get(url + "/sources").status_code == 200
+    assert client.delete(url, json={"confirmed": True}).json == {"deleted": True}
+    assert client.get(url + "/sources").status_code == 404
+    assert client.get("/api/courses/2/sources").status_code == 200
+
+
+def test_rebuild_status_and_material_removal(client, course, monkeypatch):
+    monkeypatch.setattr(embed, "model_digest", lambda settings: "local")
+    monkeypatch.setattr(embed, "embed", lambda texts, settings:
+                        np.ones((len(texts), settings.dimensions), dtype="float32"))
+    monkeypatch.setattr(rerank, "revision", lambda model: "v1")
+    monkeypatch.setattr(rerank, "ranked_scores", lambda q, *args:
+                        [(0, 3 if q.startswith("Where is ") else -2)])
+    url = "/api/courses/1"
+    folder = repo.course_folder(course, 1)
+    (folder / "1").mkdir(parents=True)
+    (folder / "1/original.mp4").write_bytes(b"file")
+    (folder / "2").mkdir()
+    assert client.get("/api/status?course_id=bad").status_code == 400
+    assert client.post(url + "/rebuild").status_code == 400
+    assert finish(client, client.post(url + "/rebuild", json={}).location).json["calibrated"]
+    info = client.get("/api/status?course_id=1").json
+    assert info["indexed"] == info["passages"] == 2 and info["storage_bytes"] > 4
+    assert info["calibration"] == "Automatic"
+    search_job = submit(client, "integer")
+    assert finish(client, search_job).status_code == 200
+    assert client.delete(url + "/sources/1", json={"confirmed": False}).status_code == 400
+    assert (folder / "1").is_dir()
+    job = client.delete(url + "/sources/1", json={"confirmed": True})
+    assert finish(client, job.location).json["calibrated"]
+    assert client.get(search_job).status_code == 404
+    assert not (folder / "1").exists() and (folder / "2").exists()
+    assert pipeline.search(course, 1, "integer", "keyword") == []
+    assert client.get("/api/status?course_id=1").json["indexed"] == 1
+    job = client.delete(url + "/sources/2", json={"confirmed": True})
+    assert finish(client, job.location).json["empty"]
+    assert not (folder / "search.zip").exists()
+    assert not course.execute("SELECT 1 FROM settings WHERE key='calibration:1'").fetchone()
+    assert client.get("/api/status?course_id=1").json["passages"] == 0
+
+
 def test_source_status_is_scoped_and_private(client, course):
     with course:
         course.execute("UPDATE sources SET status='processing', progress=0.4 WHERE source_id=1")
@@ -235,6 +290,60 @@ def test_source_status_is_scoped_and_private(client, course):
     assert sources[0] == dict(source_id=1, file_name="demo.mp4", type="video",
                               progress=0.4, status="processing", error_message=None)
     assert sources[1]["error_message"] and "private" not in str(sources)
+
+
+def test_repair_reports_progress_and_blocks_removal(client, course, monkeypatch):
+    started, resume = Event(), Event()
+
+    def build(db, course_id, progress):
+        progress(4, 9)
+        started.set()
+        assert resume.wait(10)
+
+    monkeypatch.setattr(pipeline, "build_index", build)
+    monkeypatch.setattr("core.ingest.importer.auto_calibrate", lambda *args: True)
+    job = client.post("/api/courses/1/rebuild", json={})
+    try:
+        assert started.wait(5)
+        response = client.get(job.location)
+        assert response.status_code == 202 and "4 of 9" in response.json["stage"]
+        assert client.delete("/api/courses/1/sources/1", json={"confirmed": True}).status_code == 429
+    finally:
+        resume.set()
+    assert finish(client, job.location).json == {"calibrated": True}
+
+
+def test_offline_status_retains_local_material(client, course, monkeypatch):
+    def offline(settings):
+        raise api.SearchSetupError("Ollama offline")
+
+    monkeypatch.setattr(embed, "model_digest", offline)
+    info = client.get("/api/status?course_id=1").json
+    assert not info["available"] and info["ollama"] == "Ollama offline"
+    assert info["passages"] == 2 and info["indexed"] == 0
+    assert client.get("/api/health").data == b"LectureLens"
+
+
+def test_material_removal_restores_files_on_lock_error(client, course, monkeypatch):
+    from pathlib import Path
+
+    folder = repo.course_folder(course, 1)
+    (folder / "1").mkdir(parents=True)
+    (folder / "1/original.mp4").write_bytes(b"video")
+    index = folder / "search.zip"
+    index.write_bytes(b"index")
+    rename = Path.rename
+
+    def locked(path, dest):
+        if path == index:
+            raise PermissionError()
+        return rename(path, dest)
+
+    monkeypatch.setattr(Path, "rename", locked)
+    assert client.delete("/api/courses/1/sources/1", json={"confirmed": True}).status_code == 409
+    assert (folder / "1/original.mp4").read_bytes() == b"video"
+    assert index.read_bytes() == b"index"
+    assert len(repo.passages(course, 1)) == 2
 
 
 def test_bad_requests_never_search(client, course):
@@ -302,6 +411,7 @@ def test_busy_worker_does_not_block_requests_or_expose_errors(client, course, mo
         assert client.get(url).status_code == 202
         assert client.get("/api/courses").status_code == 200
         assert client.post("/api/search", json=dict(course_id=1, question="x")).status_code == 429
+        assert client.delete("/api/courses/1", json={"confirmed": True}).status_code == 409
     finally:
         release.set()
     response = finish(client, url)

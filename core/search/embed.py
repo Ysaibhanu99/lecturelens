@@ -11,7 +11,7 @@ from core.settings import SearchSettings
 
 def _request(path: str, payload: dict | None = None) -> dict:
     # A direct loopback connection bypasses proxies and never follows redirects.
-    client = HTTPConnection("127.0.0.1", 11434, timeout=120)
+    client = HTTPConnection("127.0.0.1", 11434, timeout=5 if path == "/api/tags" else 120)
     try:
         body = json.dumps(payload).encode() if payload else None
         client.request("POST" if payload else "GET", path, body, {"Content-Type": "application/json"})

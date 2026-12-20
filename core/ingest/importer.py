@@ -1,5 +1,6 @@
 """Import one source at a time without blocking the calling thread."""
 
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing
 import hashlib
@@ -29,9 +30,14 @@ def submit_import(database: Path, course_id: int, path: Path) -> Future[tuple[in
     return _worker.submit(_import_file, database, course_id, path)
 
 
-def submit_upload(database: Path, course_id: int, path: Path) -> Future[dict]:
+def submit_upload(database: Path, course_id: int, path: Path, stage: Callable[[str], None]) -> Future[dict]:
     """Run the complete workspace upload on the same serial worker as CLI imports."""
-    return _worker.submit(_upload, database, course_id, path)
+    return _worker.submit(_upload, database, course_id, path, stage)
+
+
+def submit_rebuild(database: Path, course_id: int, stage: Callable[[str], None]) -> Future[dict]:
+    """Rebuild from committed passages, including after a source is removed."""
+    return _worker.submit(_prepare_search, database, course_id, stage, True)
 
 
 def _digest(path: Path) -> str:
@@ -52,7 +58,8 @@ def _copy_original(path: Path, stored: Path, digest: str) -> None:
         temp.unlink(missing_ok=True)
 
 
-def _import_file(database: Path, course_id: int, path: Path) -> tuple[int, bool]:
+def _import_file(database: Path, course_id: int, path: Path,
+                 stage: Callable[[str], None] = lambda _: None) -> tuple[int, bool]:
     suffix = path.suffix.lower()
     if suffix != ".pdf" and suffix not in FORMATS:
         raise ValueError("Supported formats are PDF, MP4, MOV, MKV, WebM and AVI")
@@ -65,31 +72,46 @@ def _import_file(database: Path, course_id: int, path: Path) -> tuple[int, bool]
             digest = _digest(path)
             source_id, stored = _register(db, course, course_id, path, digest)
             if stored is not None:
-                _process(db, source_id, path, stored, digest, settings)
+                _process(db, source_id, path, stored, digest, settings, stage)
         return source_id, stored is None
 
 
-def _upload(database: Path, course_id: int, path: Path) -> dict:
-    source_id, duplicate = _import_file(database, course_id, path)
+def _upload(database: Path, course_id: int, path: Path, stage: Callable[[str], None]) -> dict:
+    source_id, duplicate = _import_file(database, course_id, path, stage)
+    result = _prepare_search(database, course_id, stage, False)
+    return {"source_id": source_id, "duplicate": duplicate, **result}
+
+
+def _prepare_search(database: Path, course_id: int, stage: Callable[[str], None], force: bool) -> dict:
     with closing(repo.connect(database)) as db:
         course = repo.course_folder(db, course_id)
-        if not (course / "search.zip").is_file() or db.execute(
+        if force and not repo.passages(db, course_id):
+            return {"empty": True, "calibrated": False}
+        if force or not (course / "search.zip").is_file() or db.execute(
                 """SELECT 1 FROM chunks JOIN sources USING (source_id)
                    WHERE course_id=? AND status='ready' AND index_pos IS NULL LIMIT 1""",
                 (course_id,)).fetchone():
             try:
-                pipeline.build_index(db, course_id)
+                def embedded(done, total):
+                    stage(f"Embedding passages · {done} of {total}" if done < total
+                          else "Saving keyword and vector indexes…")
+
+                stage("Preparing the search index…")
+                pipeline.build_index(db, course_id, embedded)
             except (ValueError, OSError, ImportError, RuntimeError, sqlite3.Error) as error:
                 detail = str(error) if isinstance(error, SearchSetupError) else (
                     "Check local models and course storage.")
-                raise IndexingError(f"File saved. Indexing failed. {detail} "
-                                    "Choose the same file to retry.") from error
+                prefix = "Course updated." if force else "File saved."
+                raise IndexingError(f"{prefix} Indexing failed. {detail} "
+                                    "Retry from Settings.") from error
         try:
-            calibrated = auto_calibrate(db, course_id)
+            stage("Checking and calibrating search…")
+            calibrated = auto_calibrate(db, course_id, lambda done, total:
+                                        stage(f"Calibrating search · {done} of {total} checks complete"))
         except (ValueError, OSError, ImportError, RuntimeError, sqlite3.Error) as error:
             logging.warning("Calibration unavailable for course %d (%s)", course_id, type(error).__name__)
             calibrated = False
-        return {"source_id": source_id, "duplicate": duplicate, "calibrated": calibrated}
+        return {"calibrated": calibrated}
 
 
 def _register(db: sqlite3.Connection, course: Path, course_id: int,
@@ -127,7 +149,7 @@ def _register(db: sqlite3.Connection, course: Path, course_id: int,
 
 
 def _process(db: sqlite3.Connection, source_id: int, path: Path, stored: Path,
-             digest: str, settings: ImportSettings) -> None:
+             digest: str, settings: ImportSettings, stage: Callable[[str], None]) -> None:
     folder = stored.parent
     percent = -1
 
@@ -146,15 +168,24 @@ def _process(db: sqlite3.Connection, source_id: int, path: Path, stored: Path,
         progress(0.05)
         duration = page_count = None
         if stored.suffix == ".pdf":
+            stage("Extracting PDF text…")
             pages = extract_pages(stored)
             page_count = len(pages)
+            stage("Creating PDF passages…")
             chunks = pdf_chunks(pages, settings)
         else:
+            def transcribing(fraction):
+                stage(f"Transcribing lecture · {fraction:.0%}")
+                progress(0.1 + 0.85 * fraction)
+
+            stage("Preparing video…")
             video, duration = prepare_video(stored)
-            progress(0.1)
-            phrases = transcribe(video, duration, settings, lambda f: progress(0.1 + 0.85 * f))
+            transcribing(0)
+            phrases = transcribe(video, duration, settings, transcribing)
+            stage("Creating timestamped passages…")
             chunks = video_chunks(phrases, settings)
         progress(0.98)
+        stage(f"Saving {len(chunks)} passages…")
         repo.save_chunks(db, source_id, chunks, duration, page_count)
     except Exception as error:
         # Persist the failure for the status screen and propagate it to the caller.

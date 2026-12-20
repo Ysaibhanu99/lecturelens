@@ -15,9 +15,10 @@ from flask import Flask, abort, render_template, request, send_file, url_for
 from werkzeug.exceptions import HTTPException
 
 from core.db import repo
-from core.ingest.importer import IndexingError, submit_upload
+from core.ingest.importer import IndexingError, submit_rebuild, submit_upload
+from core.ingest.pdf_text import page_image
 from core.ingest.video import FORMATS
-from core.search import SearchSetupError, gate, pipeline
+from core.search import SearchSetupError, embed, gate, pipeline
 from core.settings import DATABASE, import_settings, search_settings
 
 
@@ -140,6 +141,21 @@ def create_app(database: Path = DATABASE) -> Flask:
     def workspace():
         return render_template("index.html")
 
+    @app.get("/api/health")
+    def health():
+        return "LectureLens"
+
+    @app.get("/api/media/<int:source_id>/pages/<int:number>")
+    def pdf_page(source_id, number):
+        with closing(repo.connect(database)) as db:
+            path = _media_path(db, source_id)
+        if path.suffix != ".pdf":
+            abort(404)
+        try:
+            return page_image(path, number), 200, {"Content-Type": "image/png"}
+        except (IndexError, OSError, RuntimeError, ValueError):
+            abort(404, "Unable to open this PDF page.")
+
     @app.get("/api/media/<int:source_id>")
     def media(source_id):
         with closing(repo.connect(database)) as db:
@@ -155,6 +171,27 @@ def create_app(database: Path = DATABASE) -> Flask:
             search = search_settings(db)
             return {"whisper_model": import_settings(db).whisper_model,
                     "embedding_model": search.embedding_model, "reranker_model": search.reranker_model}
+
+    @app.get("/api/status")
+    def readiness():
+        with closing(repo.connect(database)) as db:
+            course_id = request.args.get("course_id", type=int)
+            if "course_id" in request.args:
+                _require_course(db, course_id)
+            try:
+                digest = embed.model_digest(search_settings(db))
+                ollama = "Connected"
+            except SearchSetupError as error:
+                digest, ollama = None, str(error)
+            except ValueError:
+                digest, ollama = None, "Local embedding model unavailable"
+            info = {"ollama": ollama, "available": digest is not None}
+            if course_id:
+                info.update(pipeline.index_status(db, course_id, digest))
+                folder = repo.course_folder(db, course_id)
+                info["storage_bytes"] = sum(p.stat().st_size for p in folder.rglob("*")
+                                            if p.is_file() and p.resolve() == p)
+            return info
 
     @app.get("/api/courses/<int:course_id>/history")
     def history(course_id):
@@ -184,16 +221,85 @@ def create_app(database: Path = DATABASE) -> Flask:
                 abort(409, "Course name already exists.")
         return {"course_id": course_id, "name": name.strip()}, 201
 
+    def require_idle():
+        if any(not job.done() for job, _ in imports.values()):
+            abort(429, "Please wait for course preparation to finish.")
+
+    def queue_import(course_id, path=None, cleanup=None):
+        if len(imports) == 8:
+            imports.pop(next(iter(imports)))
+        job_id = uuid4().hex
+        state = {"job_id": job_id, "stage": "Checking file…" if path else "Preparing course…"}
+
+        def stage(message):
+            state["stage"] = message
+
+        job = (submit_upload(database, course_id, path, stage) if path else
+               submit_rebuild(database, course_id, stage))
+        imports[job_id] = job, state
+        if cleanup:
+            job.add_done_callback(lambda _: cleanup())
+        return {"job_id": job_id}, 202, {"Location": url_for("import_result", job_id=job_id)}
+
+    @app.patch("/api/courses/<int:course_id>")
+    def rename(course_id):
+        name = _body().get("name")
+        if not _text(name):
+            abort(400, "Course name is required.")
+        with closing(repo.connect(database)) as db:
+            _require_course(db, course_id)
+            try:
+                repo.rename_course(db, course_id, name)
+            except sqlite3.IntegrityError:
+                abort(409, "Course name already exists.")
+        return {"course_id": course_id, "name": name.strip()}
+
+    @app.delete("/api/courses/<int:course_id>")
+    @app.delete("/api/courses/<int:course_id>/sources/<int:source_id>")
+    def remove(course_id, source_id=None):
+        if _body().get("confirmed") is not True:
+            abort(400, "Confirm removal first.")
+        with lock, closing(repo.connect(database)) as db:
+            require_idle()
+            _require_course(db, course_id)
+            related = [key for key, (cid, _, _) in jobs.items() if cid == course_id]
+            if any(not jobs[key][2].done() for key in related):
+                abort(409, "Wait for the current search to finish.")
+            if source_id is not None and not 0 < source_id < 2**63:
+                abort(404, "Unknown material.")
+            try:
+                if source_id is None:
+                    repo.delete_course(db, course_id, confirmed=True)
+                else:
+                    repo.remove_source(db, course_id, source_id, confirmed=True)
+            except ValueError:
+                abort(404, "Course or material unavailable.")
+            except OSError:
+                abort(409, "Course is busy. Close any open material and try again.")
+            for key in related:
+                del jobs[key]
+            return {"deleted": True} if source_id is None else queue_import(course_id)
+
+    @app.post("/api/courses/<int:course_id>/rebuild")
+    def rebuild(course_id):
+        _body()
+        with lock, closing(repo.connect(database)) as db:
+            require_idle()
+            _require_course(db, course_id)
+            return queue_import(course_id)
+
     @app.get("/api/courses/<int:course_id>/sources")
     def sources(course_id):
         with closing(repo.connect(database)) as db:
             _require_course(db, course_id)
             db.row_factory = sqlite3.Row
             rows = db.execute(
-                """SELECT source_id, file_name, type, status, progress, error_message, duration_sec
+                """SELECT source_id, file_name, type, status, progress, error_message, duration_sec, page_count
                    FROM sources WHERE course_id=? ORDER BY source_id""", (course_id,))
             items = [dict(row) for row in rows]
         for item in items:
+            if item["page_count"] is None:
+                del item["page_count"]
             if item["status"] != "ready" or item["duration_sec"] is None:
                 del item["duration_sec"]
             # External tools can include local paths in their diagnostic text.
@@ -223,30 +329,25 @@ def create_app(database: Path = DATABASE) -> Flask:
             if not path.stat().st_size:
                 abort(400, "The file is empty.")
             with lock:
-                if any(not job.done() for job in imports.values()):
-                    abort(429, "Another import is running.")
-                if len(imports) == 8:
-                    imports.pop(next(iter(imports)))
-                job_id = uuid4().hex
-                job = submit_upload(database, course_id, path)
-                imports[job_id] = job
-                job.add_done_callback(lambda _: stage.cleanup())
+                require_idle()
+                with closing(repo.connect(database)) as db:
+                    _require_course(db, course_id)
+                return queue_import(course_id, path, stage.cleanup)
         except OSError:
             stage.cleanup()
             abort(503, "Could not save the file. Check available storage.")
         except HTTPException:
             stage.cleanup()
             raise
-        return {"job_id": job_id}, 202, {"Location": url_for("import_result", job_id=job_id)}
 
     @app.get("/api/imports/<job_id>")
     def import_result(job_id):
         with lock:
-            job = imports.get(job_id)
+            job, state = imports.get(job_id, (None, None))
         if job is None:
             abort(404, "Unknown import.")
         if not job.done():
-            return {"job_id": job_id}, 202
+            return state, 202
         try:
             return job.result()
         except IndexingError as error:
@@ -266,15 +367,15 @@ def create_app(database: Path = DATABASE) -> Flask:
             abort(400, "allow_preview must be a boolean.")
         if not _text(question) or len(question) > 500:
             abort(400, "Question must contain 1 to 500 characters.")
-        with closing(repo.connect(database)) as db:
+        with lock, closing(repo.connect(database)) as db:
             _require_course(db, course_id)
-        with lock:
-            if any(not job.done() for _, job in jobs.values()):
+            if any(not job.done() for _, _, job in jobs.values()):
                 abort(429, "A search is already running.")
             if len(jobs) == 8:
                 jobs.pop(next(iter(jobs)))
             job_id = uuid4().hex
-            jobs[job_id] = monotonic(), worker.submit(_search, database, course_id, question, allow_preview)
+            job = worker.submit(_search, database, course_id, question, allow_preview)
+            jobs[job_id] = course_id, monotonic(), job
         return {"job_id": job_id}, 202, {"Location": url_for("search_result", job_id=job_id)}
 
     @app.get("/api/search/<job_id>")
@@ -282,9 +383,9 @@ def create_app(database: Path = DATABASE) -> Flask:
         with lock:
             if job_id not in jobs:
                 abort(404, "Unknown or expired search.")
-            started, job = jobs[job_id]
+            course_id, started, job = jobs[job_id]
             if not job.done():
-                jobs[job_id] = monotonic(), job
+                jobs[job_id] = course_id, monotonic(), job
                 return {"job_id": job_id}, 202
             if monotonic() - started > 300:
                 del jobs[job_id]
