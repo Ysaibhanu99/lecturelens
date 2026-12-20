@@ -29,4 +29,8 @@ Take the first option that fully works:
 
 Never cut: validation at trust boundaries, error handling that prevents data loss, security, accessibility, the calibration real hardware needs, anything the user asked for.
 
+## LectureLens GitHub updates
+
+After each completed project update, run the relevant checks, review the staged files, commit the changes and push to `origin` at `https://github.com/Ysaibhanu99/lecturelens.git`. Use the current branch unless the user specifies another. Verify the remote commit and report any push failure. Keep secrets, private course data, local tools and unrelated changes out of commits. Never force-push.
+
 (Yes, this file also applies to agents working on the ponytail repo itself. Especially to them.)
