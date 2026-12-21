@@ -16,7 +16,7 @@ A student revising for an exam has hours of recorded lectures and many PDF files
 
 ### 2.2 Vision
 
-A student asks a question in plain words and gets the exact video minute or PDF page where it was taught, or an honest statement that it was not covered.
+A student asks a question in plain words and receives an LLM-generated answer grounded in their course, with links to the exact video timestamps or PDF pages. If the course lacks evidence, LectureLens says so.
 
 ### 2.3 Users
 
@@ -63,12 +63,12 @@ The targets are starting points chosen before any measurement. Revise them after
 | US-04 | See where the topic was taught and jump there | I do not scrub or flip through files | FR-18, FR-21, FR-22 |
 | US-05 | Be told when something is not in my material | I do not waste time on an unrelated passage | FR-17, FR-23 |
 | US-06 | Use it without internet | I can study anywhere | FR-38, NFR-03 |
-| US-07 | Optionally get a short written answer with citations | I read less | FR-27 to FR-31 |
+| US-07 | Get an LLM-generated answer with citations for every supported question | I can understand the answer and check its sources | FR-27 to FR-31 |
 | US-08 | (Evaluator) run the evaluation and see the metrics | The system is judged by numbers | FR-32 to FR-35 |
 
 ## 5. Scope
 
-**In scope (MVP):** courses; import of videos and text PDFs; English transcription; meaning and keyword search with fusion, reranking and the not-found check; cited results with a jump to the video time or PDF page; optional cloud answer; evaluation scripts; Windows desktop installer.
+**In scope (MVP)** includes courses, video and text PDF import, English transcription, hybrid search, reranking, the not-found check, LLM-generated answers with timestamp or page citations, optional cloud processing, evaluation scripts and a Windows installer.
 
 **Out of scope for the MVP:** OCR, other languages, accounts and sharing, live recording, summaries and quizzes, GPU acceleration, editing media, hosting.
 
@@ -124,15 +124,15 @@ The Day 6 CLI keeps keyword, semantic and hybrid previews alongside reranked sea
 | FR-25 | Settings screen: model size, threshold (advanced), cloud mode, API key | Must | Changing the reranker model warns that the threshold must be recalibrated (R-10) |
 | FR-26 | Video playback that supports seeking | Must | Dragging the slider works on a 45-minute video (range requests) |
 
-### 6.5 Optional cloud answer
+### 6.5 LLM-generated answers
 
 | ID | Requirement | Priority | Acceptance check |
 |---|---|---|---|
-| FR-27 | Cloud mode is off by default; the first time it is enabled a consent message is shown | Must | R-04, R-19 |
+| FR-27 | An LLM must generate every answer from the retrieved course evidence. Use a local model by default. Cloud processing requires explicit consent. | Must | A supported question produces a cited answer offline. No cloud request occurs without consent (R-04, R-19). |
 | FR-28 | Send only the question and the top 3 to 5 chunks, each labelled with an ID | Must | A test inspects the request: no other course text is included |
-| FR-29 | The model must cite chunk IDs; an answer citing an ID that was not sent is rejected | Must | R-17; a rejected answer falls back to plain passages |
-| FR-30 | 30-second timeout, at most one retry; any failure falls back to plain passages | Must | With the network off, search still returns results |
-| FR-31 | Never call the cloud model for a not-found result | Must | A mock provider that fails if called passes the test |
+| FR-29 | Validate every answer against the supplied chunk IDs before display | Must | Reject missing or unknown citations from either model (R-17). |
+| FR-30 | If generation or validation fails, show an answer-unavailable status and keep the passages under Sources | Must | No passage or invalid output appears as the answer. Cloud requests follow R-18. |
+| FR-31 | Skip generation for not-found results and uncalibrated previews | Must | Neither local nor cloud generation runs. FR-23 still applies to not-found results. |
 
 ### 6.6 Evaluation tools
 
@@ -193,8 +193,8 @@ These rules apply to the whole system. Tests and code review check them, and AGE
 | R-14 | Display | Page numbers are stored and shown 1-based, matching the PDF viewer |
 | R-15 | Display | A video jump lands 2 seconds before the chunk start, never before 0:00 |
 | R-16 | Display | The not-found message is exactly: This wasn't covered in your material. |
-| R-17 | Cloud | Each chunk sent is labelled [C<chunk_id>]. The model must cite those labels, and the application maps them back to real citations. Any other label means the answer is rejected |
-| R-18 | Cloud | Timeout 30 seconds, at most one retry. On any failure the user gets the plain passages |
+| R-17 | Answers | Each supplied chunk is labelled [C<chunk_id>]. The model must cite those labels, and the application maps them back to real citations. Reject missing or unknown labels. |
+| R-18 | Cloud | Timeout 30 seconds, at most one retry. On failure follow FR-30. |
 | R-19 | Cloud | Consent is shown before first use. The API key is never written to code, logs, exports or the database |
 | R-20 | Data | The app never modifies or deletes an original file except when the user deletes the source or course |
 | R-21 | Data | Deleting a course deletes its records, files and indexes together |
@@ -302,7 +302,7 @@ Effort is in working days for one developer and is an estimate.
 | P1 Ingestion | Transcription, PDF text, chunker, database schema, requirements.txt | The full CS50 lecture and its slides become correct chunks in the database; chunker tests pass | 3 to 4 |
 | P2 Search and evaluation | Embeddings, FAISS, BM25, fusion, reranker, not-found check, evaluation scripts, 60+ questions | Configurations A, B and C produce a metric table and the threshold is chosen by sweep | 4 to 5 |
 | P3 Interface | Flask API, search screen, video and PDF jump, import screen | A student can import and search without a terminal | 3 to 4 |
-| P4 Cloud mode | Provider wrapper, citation check, consent, settings | FR-27 to FR-31 tests pass | 2 |
+| P4 LLM answers | Local generation, citation validation, optional cloud provider, consent and settings | FR-27 to FR-31 tests pass | Re-estimate |
 | P5 Packaging | pywebview window, PyInstaller build, Inno Setup installer, first-run download | Install and use on a clean machine, offline | 3 to 4 |
 | P6 Report | Final evaluation including the college lecture, final documentation | Every number in the report comes from a saved result file | 2 to 3 |
 

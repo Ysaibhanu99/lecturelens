@@ -2,7 +2,7 @@
 
 LectureLens is a Windows study tool in development. Search a course's recorded lectures and text PDFs in plain English to find a video timestamp or PDF page. If the course has no strong match, the response is “This wasn't covered in your material.”
 
-**Phase 3 — Windows desktop workspace.** The desktop and browser share the same local Flask API and course library. An installer and optional cloud answers are still planned.
+**Phase 3 — Windows desktop workspace.** The desktop and browser share the same local Flask API and course library. The current app returns cited passages. Phase 4 requires an LLM to generate every answer from those sources, locally by default. Cloud processing remains opt-in.
 
 The [Page Turn logo kit](docs/LectureLens-Page-Turn.zip) includes the vector artwork, screen and print exports, icons and a one-page usage guide. The app loads its icons locally from [ui/static/brand](ui/static/brand).
 
@@ -208,7 +208,7 @@ The defaults in [core/settings.py](core/settings.py) control model size, time wi
 | [core/settings.py](core/settings.py) | Local database, course and model paths |
 | [core/ingest/](core/ingest/) | Video preparation, transcription, PDF extraction, chunking and background import |
 | [core/search/](core/search/) | BGE-M3, FAISS, BM25L, rank fusion, MiniLM reranking and relevance gate |
-| [core/llm/](core/llm/) | Planned opt-in answers and citation validation |
+| [core/llm/](core/llm/) | Planned LLM answers and citation validation |
 | [ui/](ui/) | Local search workspace, course navigation and media viewer |
 | [eval/](eval/) | Draft questions, candidate retrieval checks and dated results |
 | [tests/](tests/) | Automated checks and space for small synthetic fixtures |

@@ -6,7 +6,7 @@ Read this file fully before changing anything. The product requirements are in `
 
 LectureLens is an offline Windows desktop app. A student adds lecture videos and text PDFs to a course, asks a question in plain words, and gets the exact video timestamp or PDF page where the topic was taught. If nothing relevant exists, it says exactly: `This wasn't covered in your material.`
 
-Pipeline: Whisper transcription and PyMuPDF text extraction -> chunks that keep their time range or page -> meaning search (FAISS) plus keyword search (BM25) -> Reciprocal Rank Fusion -> reranker -> not-found check -> cited results. An optional cloud LLM can write a short answer from retrieved chunks only.
+The pipeline runs transcription or PDF extraction, chunking, hybrid search, fusion, reranking and the not-found check before answer generation. **An LLM must generate every answer from retrieved course evidence.** Use local generation by default and require consent for cloud processing. Validate citations before showing an answer. If generation fails, label the passages as sources and show that the answer is unavailable (FR-27 to FR-31).
 
 Owner: Yedla Sai Bhanu. The owner is a BCA student who knows Flask, vanilla HTML/CSS/JavaScript and SQL, so keep code simple and readable.
 
@@ -14,9 +14,9 @@ Owner: Yedla Sai Bhanu. The owner is a BCA student who knows Flask, vanilla HTML
 
 Never break these. If a task seems to require breaking one, stop and explain.
 
-1. **Not-found comes first.** The decision to say "not covered" is made from the reranker score before any text is generated. The cloud LLM is never called for a not-found result.
+1. **Not-found comes first.** The decision to say "not covered" is made from the reranker score before any text is generated. Skip answer generation for not-found results and uncalibrated previews.
 2. **Citations come from the database.** A citation (source, time range or page) is always read from chunk metadata. A language model never writes, edits or guesses a citation.
-3. **Nothing invented.** Everything shown as a result is a stored chunk. Never add placeholder or sample results to the real code path.
+3. **Nothing invented.** Every source is a stored chunk. Ground each generated answer in those sources. Never add placeholder or sample results to the real code path.
 4. **Offline by default.** The search preview may contact local Ollama only at `127.0.0.1:11434` with an installed local embedding model. External calls are limited to first-run model downloads and explicitly consented cloud mode. No telemetry, analytics or update checks.
 5. **No secrets in the repo.** API keys never go in code, config files in the repo, logs, the database, or test fixtures.
 6. **A chunk has exactly one kind of location:** a time range (`start_sec`, `end_sec`) or a `page_no`. Never both, never neither.
@@ -171,7 +171,7 @@ pip freeze > requirements.txt               # only after a verified working inst
 
 ## 13. Things never to do
 
-- Never send course text or questions to any server without cloud mode being explicitly on.
+- Keep course text and questions on the device unless the student explicitly enables cloud mode.
 - Never hard-code a threshold, model name, API key or absolute path.
 - Never use `eval`, `exec` or `shell=True` with user-supplied values. Call FFmpeg with an argument list.
 - Never upgrade pinned packages "to be safe".
