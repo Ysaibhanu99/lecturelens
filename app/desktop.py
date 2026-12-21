@@ -3,6 +3,7 @@
 from contextlib import closing, contextmanager
 import ctypes
 from http.client import HTTPConnection, HTTPException
+from pathlib import Path
 from threading import Thread
 
 from filelock import FileLock, Timeout
@@ -10,6 +11,8 @@ from werkzeug.serving import make_server
 
 from app.api import create_app
 from core.settings import DATABASE
+
+ICON = Path(__file__).resolve().parents[1] / "ui" / "static" / "brand" / "LectureLens.ico"
 
 
 @contextmanager
@@ -48,7 +51,8 @@ def launch() -> None:
     with FileLock(root / "desktop.lock", timeout=0), workspace() as url:
         webview.create_window("LectureLens", url, width=1280, height=840, min_size=(680, 520),
                               text_select=True)
-        webview.start(gui="edgechromium", private_mode=False, storage_path=str(root / "webview"))
+        webview.start(gui="edgechromium", private_mode=False, storage_path=str(root / "webview"),
+                      icon=str(ICON))
 
 
 if __name__ == "__main__":

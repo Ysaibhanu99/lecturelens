@@ -55,6 +55,7 @@ lecturelens/
   LectureLens.pyw         # Windows launcher using the project venv
   docs/database.md        # schema history
   docs/day-08.md          # local workspace and automatic calibration
+  docs/LectureLens-Page-Turn.zip  # logo kit and usage guide
   local-only/             # ignored experiments, reports and sample materials
   app/                    # Flask app and routes
     main.py               # course, import, search and local server CLI
@@ -67,6 +68,7 @@ lecturelens/
     db/                   # schema.sql, repo.py
     settings.py
   ui/                     # templates/index.html, templates/icons.html, static/css/workspace.css and static/js/workspace.js
+    static/brand/         # Page Turn symbol, favicon, touch icon and Windows icon
   eval/                   # questions_v1.csv, run_eval.py, metrics.py, results/
   tests/
   data/                   # gitignored: lecturelens.db, courses/, models/, webview/

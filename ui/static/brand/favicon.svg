@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+<title>LectureLens</title>
+<rect width="256" height="256" rx="54" fill="#0D1728"/><g transform="translate(22 22) scale(0.828125)"><g fill="#EEF3FC"><path d="M8 135C44 135 37 24 136 24A112 112 0 0 1 248 136H212A76 76 0 0 0 136 60C64 60 89 171 8 171Z"/>
+<path d="M8 195C102 195 75 84 136 84A52 52 0 0 1 188 136H152A16 16 0 0 0 136 120C114 120 117 231 8 231Z"/></g>
+<circle cx="194" cy="196" r="36" fill="#A5CBFF"/></g>
+</svg>

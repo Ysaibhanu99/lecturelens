@@ -41,5 +41,6 @@ def test_desktop_single_instance_and_profile(tmp_path, monkeypatch):
         desktop.launch()
     webview.start.assert_not_called()
     desktop.launch()
+    assert desktop.ICON.is_file()
     webview.start.assert_called_once_with(gui="edgechromium", private_mode=False,
-                                         storage_path=str(tmp_path / "webview"))
+                                         storage_path=str(tmp_path / "webview"), icon=str(desktop.ICON))

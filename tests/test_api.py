@@ -69,6 +69,10 @@ def test_workspace_assets_history_and_settings(client, course):
     assert b"demo.mp4" not in page.data
     for path in ("/static/js/workspace.js", "/static/css/workspace.css"):
         assert client.get(path).status_code == 200
+    for asset in ("page-turn.svg", "favicon.svg", "apple-touch-icon.png", "LectureLens.ico"):
+        url = f"/static/brand/{asset}"
+        assert url.encode() in page.data
+        assert client.get(url).status_code == 200
     assert set(client.get("/api/settings").json) == {
         "whisper_model", "embedding_model", "reranker_model"}
     for course_id, query in [(1, "first"), (2, "other"), (1, "next"), (1, "first")]:

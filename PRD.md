@@ -288,7 +288,9 @@ The current `eval/questions_v1.csv` contains AI-drafted development probes. Thei
 | GET /api/status?course_id={id} | Check Ollama and course search readiness |
 | GET /api/settings | Read local model settings |
 
-The [local workspace](README.md#local-api) runs in a browser or a Windows WebView2 window. The desktop launcher reuses a running LectureLens server or starts its own on 127.0.0.1. Appearance defaults to System and the workspace remembers Light or Dark overrides and the last selected course locally. Course and material deletion require confirmation. Uploads index and calibrate automatically. If calibration is incomplete, the workspace requests labelled preview suggestions without a decision or history entry. Polling must never rerun the search or add another history entry. A setup failure must never return a not_found outcome.
+The [local workspace](README.md#local-api) runs in a browser or a Windows WebView2 window. The desktop launcher reuses a running LectureLens server or starts its own on 127.0.0.1. Appearance defaults to System and the workspace remembers Light or Dark overrides and the last selected course locally. The sidebar and compact header pair the Page Turn symbol with the LectureLens name. Browser and Windows window icons use the same locally bundled symbol.
+
+Course and material deletion require confirmation. Uploads index and calibrate automatically. If calibration is incomplete, the workspace requests labelled preview suggestions without a decision or history entry. Polling must never rerun the search or add another history entry. A setup failure must never return a not_found outcome.
 
 ## 11. Milestones
 

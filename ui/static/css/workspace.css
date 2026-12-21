@@ -7,6 +7,7 @@
   color-scheme:light dark;
   --surface:light-dark(#fff,#0d1728);
   --ink:light-dark(#1b1c20,#eef3fc);
+  --brand:light-dark(#0d1728,#eef3fc);
   --secondary:light-dark(#474b52,#c6d2e5);
   --quiet:light-dark(#656970,#a3b3cc);
   --line:light-dark(#191b231a,#2b3b54);
@@ -34,7 +35,10 @@ svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.6;
 .row { display:flex; align-items:center; gap:8px }
 .split { display:flex; align-items:center; justify-content:space-between; gap:12px }
 aside { padding:0 16px 20px; display:flex; flex-direction:column; overflow:auto; background:var(--paper); border-right:1px solid var(--line) }
-.brand { font:600 28px/1 Georgia,serif; letter-spacing:-1px; padding:24px 12px 32px; white-space:nowrap }
+.brand { font-size:26px; padding:24px 12px 32px }
+.identity { display:flex; align-items:center; gap:.29em; font:700 1em/1 Georgia,serif;
+  color:var(--brand); letter-spacing:-.025em; white-space:nowrap }
+.identity svg { width:1.34em; height:1.34em; stroke:none; fill:var(--brand); color:var(--blue) }
 aside h2 { margin:0 12px 8px; font-size:14px; color:var(--quiet); font-weight:500 }
 aside h2 button { height:32px; width:24px; display:grid; place-items:center }
 ul { padding:0; list-style:none; margin:0 0 32px }
@@ -146,6 +150,7 @@ dialog video { width:100%; max-height:68vh; margin-top:16px; display:block; back
   .intro { margin:24px 0 } .lead { margin-bottom:24px } .passage { padding:16px 0 } footer { padding:16px 0 }
 }
 @media(max-width:1152px) {
+  .brand { font-size:23px }
   body { grid-template-columns:240px 1fr } .lead { gap:24px } .intro { margin:28px 0 }
   .track button { width:16px; margin-left:-4px }
   .track button::before { margin-left:4px }
@@ -153,8 +158,8 @@ dialog video { width:100%; max-height:68vh; margin-top:16px; display:block; back
 @media(max-width:960px) {
   body { grid-template-columns:1fr } aside { display:none } .context small { display:none }
   .mobile,.mobile.close { display:grid }
-  #drawer .brand { font-size:24px }
-  #menu { font:600 18px Georgia,serif }
+  #drawer .brand { font-size:min(24px,6.5vw) }
+  #menu { font-size:18px }
   .reader { display:block }
   #transcript { margin-top:16px }
 }

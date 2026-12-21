@@ -4,6 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>LectureLens</title>
+  <link rel="icon" href="/static/brand/LectureLens.ico">
+  <link rel="icon" type="image/svg+xml" sizes="any" href="/static/brand/favicon.svg">
+  <link rel="apple-touch-icon" href="/static/brand/apple-touch-icon.png">
   <script>document.documentElement.dataset.theme = localStorage.getItem("theme") || "system";</script>
   <link rel="stylesheet" href="/static/css/workspace.css">
   <script defer src="/static/js/workspace.js"></script>
@@ -12,6 +15,9 @@
 <!-- Editorial design developed with Unslop by Damir Sokolovsky (@heydamir), CC BY 4.0.
      https://heydamir.design/unslop · https://creativecommons.org/licenses/by/4.0/ -->
 {% include "icons.html" %}
+{% macro identity() -%}
+<span class="identity"><svg viewBox="0 0 256 256" aria-hidden="true"><use href="/static/brand/page-turn.svg#page-turn"/></svg>LectureLens</span>
+{%- endmacro %}
 {% macro icon(name) -%}
 <svg aria-hidden="true"><use href="#{{ name }}"/></svg>
 {%- endmacro %}
@@ -23,7 +29,7 @@
 {%- endmacro %}
 <a class="skip" href="#question">Skip to search</a>
 <aside id="sidebar">
-  <div class="brand split">LectureLens<button class="mobile close" aria-label="Close sidebar">{{ icon("cancel") }}</button></div>
+  <div class="brand split">{{ identity() }}<button class="mobile close" aria-label="Close sidebar">{{ icon("cancel") }}</button></div>
   <h2 class="split">My courses<button id="new" aria-label="New course" title="New course">{{ icon("plus") }}</button></h2>
   <ul id="courses"></ul>
   <h2>Recent searches</h2>
@@ -34,7 +40,7 @@
 <main>
   <header class="split">
     <div class="context row">
-      <button class="mobile" id="menu" aria-label="Open sidebar">LectureLens</button>
+      <button class="mobile" id="menu" aria-label="LectureLens, open sidebar">{{ identity() }}</button>
       <div class="row course-name"><button id="home" title="Course materials"></button>
         <button id="manage" hidden aria-label="Manage course" title="Manage course">{{ icon("more") }}</button>
       </div><small id="summary"></small>

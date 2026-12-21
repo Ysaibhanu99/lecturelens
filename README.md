@@ -1,8 +1,10 @@
-# LectureLens
+# <img src="ui/static/brand/favicon.svg" width="34" height="34" alt=""> LectureLens
 
 LectureLens is a Windows study tool in development. Search a course's recorded lectures and text PDFs in plain English to find a video timestamp or PDF page. If the course has no strong match, the response is “This wasn't covered in your material.”
 
 **Phase 3 — Windows desktop workspace.** The desktop and browser share the same local Flask API and course library. An installer and optional cloud answers are still planned.
+
+The [Page Turn logo kit](docs/LectureLens-Page-Turn.zip) includes the vector artwork, screen and print exports, icons and a one-page usage guide. The app loads its icons locally from [ui/static/brand](ui/static/brand).
 
 ## Start here
 
