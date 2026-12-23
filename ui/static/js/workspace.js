@@ -921,9 +921,7 @@ async function openSettings(focusId = null) {
     const [settings] = await Promise.all([api("/api/settings"), readiness(current?.id), checkSetup()]);
     $("#gemini_status").textContent = settings.gemini_configured ? "Set in .env or environment." :
       "Not set. Add GEMINI_API_KEY to the project's .env file to use Gemini answers.";
-    const select = $("#whisper_model");
-    select.replaceChildren(...settings.whisper_models.map(value => new Option(value, value)));
-    select.value = settings.whisper_model;
+    $("#whisper_model").textContent = settings.whisper_model + " (installed by setup)";
     $("#embedding_model").textContent = settings.embedding_model + " (read-only)";
     $("#reranker_model").textContent = settings.reranker_model;
   } catch (error) {
@@ -935,16 +933,6 @@ $("#settings").onclick = () => openSettings();
 $("#welcome-settings").onclick = () => openSettings();
 $("#ai-settings").onclick = () => openSettings("ai-section");
 $("#banner-storage").onclick = $("#open-storage-warning").onclick = () => openSettings("storage-section");
-
-$("#whisper_model").onchange = async event => {
-  try {
-    const settings = await api("/api/settings", {whisper_model: event.target.value}, "PATCH");
-    $("#preferences [role=alert]").textContent = "";
-    $("#whisper_model").value = settings.whisper_model;
-  } catch (error) {
-    $("#preferences [role=alert]").textContent = error.message;
-  }
-};
 
 $("#open-storage").onclick = async () => {
   try {

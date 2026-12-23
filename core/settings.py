@@ -8,7 +8,7 @@ DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 DATABASE = DATA_DIR / "lecturelens.db"
 COURSES_DIR = DATA_DIR / "courses"
 MODELS_DIR = DATA_DIR / "models"
-WHISPER_MODELS = ("tiny", "tiny.en", "base", "base.en", "small", "small.en")
+WHISPER_MODELS = ("base",)
 
 
 @dataclass(frozen=True)
@@ -59,7 +59,10 @@ def _overrides(db: sqlite3.Connection, group: type) -> dict:
 
 def import_settings(db: sqlite3.Connection) -> ImportSettings:
     """Read only ingestion settings, leaving unrelated keys untouched."""
-    return ImportSettings(**_overrides(db, ImportSettings))
+    values = _overrides(db, ImportSettings)
+    if values.get("whisper_model", "base") not in WHISPER_MODELS:
+        values.pop("whisper_model")
+    return ImportSettings(**values)
 
 
 def search_settings(db: sqlite3.Connection) -> SearchSettings:

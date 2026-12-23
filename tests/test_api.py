@@ -78,8 +78,9 @@ def test_workspace_assets_history_and_settings(client, course):
     assert set(client.get("/api/settings").json) == {
         "whisper_model", "whisper_models", "embedding_model", "reranker_model", "gemini_configured"}
     assert client.get("/api/settings").json["gemini_configured"] is True
-    assert client.get("/api/settings").json["whisper_models"][0] == "tiny"
-    assert client.patch("/api/settings", json={"whisper_model": "small"}).json["whisper_model"] == "small"
+    assert client.get("/api/settings").json["whisper_models"] == ["base"]
+    assert client.patch("/api/settings", json={"whisper_model": "base"}).json["whisper_model"] == "base"
+    assert client.patch("/api/settings", json={"whisper_model": "small"}).status_code == 400
     assert client.patch("/api/settings", json={"whisper_model": "huge"}).status_code == 400
     assert client.patch("/api/settings", json={"other": 1}).status_code == 400
     for course_id, query in [(1, "first"), (2, "other"), (1, "next"), (1, "first")]:
@@ -557,7 +558,7 @@ def test_storage_breakdown_cleanup_and_open_folder(client, course, monkeypatch, 
     (folder / "search.zip").write_bytes(b"zipdata")
     data = client.get("/api/courses/1/sources").json
     assert data["sources"][0]["size_bytes"] == 16
-    assert data["storage"] == {"total_bytes": 26, "video_bytes": 16, "pdf_bytes": 0,
+    assert data["storage"] == {"total_bytes": 26, "video_bytes": 6, "pdf_bytes": 0,
         "transcript_bytes": 2, "index_bytes": 7, "unused_files": 3, "unused_bytes": 11}
     opened = []
     monkeypatch.setattr(api, "_open_folder", opened.append)

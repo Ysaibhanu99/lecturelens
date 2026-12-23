@@ -23,6 +23,13 @@ def test_import_settings_validate_overrides(tmp_path):
             import_settings(db)
 
 
+def test_unprovisioned_whisper_setting_falls_back_without_changing_data(tmp_path):
+    with closing(connect(tmp_path / "test.db")) as db:
+        db.execute("INSERT INTO settings VALUES ('whisper_model', 'small')")
+        assert import_settings(db).whisper_model == "base"
+        assert db.execute("SELECT value FROM settings WHERE key='whisper_model'").fetchone() == ("small",)
+
+
 def test_retrieval_settings(tmp_path):
     with closing(connect(tmp_path / "settings.db")) as db:
         settings = search_settings(db)

@@ -65,7 +65,12 @@ def _storage(folder: Path, sources: list[dict]) -> tuple[dict[int, int], dict]:
     sizes = {item["source_id"]: _size(folder / str(item["source_id"])) for item in sources}
     by_type = {"video": 0, "pdf": 0}
     for item in sources:
-        by_type[item["type"]] += sizes[item["source_id"]]
+        source = folder / str(item["source_id"])
+        if source.is_dir() and source.resolve() == source:
+            for path in source.iterdir():
+                if (path.stem == "original" and path.suffix in (*FORMATS, ".pdf")
+                        or item["type"] == "video" and path.name == "playback.mp4"):
+                    by_type[item["type"]] += _size(path)
     transcripts = index = 0
     if folder.is_dir():
         for path in folder.rglob("*"):
@@ -465,7 +470,7 @@ def create_app(database: Path = DATABASE) -> Flask:
                 abort(404, "Unknown material.")
             if row[0] != "failed":
                 abort(409, "Only failed imports can be retried.")
-        return queue_import(course_id, retry=(source_id, row[1]))
+            return queue_import(course_id, retry=(source_id, row[1]))
 
     @app.get("/api/courses/<int:course_id>/sources")
     def sources(course_id):
