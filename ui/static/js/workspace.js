@@ -1,5 +1,16 @@
 const $ = selector => document.querySelector(selector);
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const megabytes = bytes => (bytes / 1048576).toLocaleString(undefined, {maximumFractionDigits: 2}) + " MB";
+function setProgress(bar, fraction) {
+  bar.hidden = fraction == null;
+  if (fraction != null) bar.value = Math.round(100 * fraction);
+}
+function stageFraction(text) {
+  const match = /(\d+)%|(\d+) of (\d+)/.exec(text || "");
+  if (!match) return null;
+  const [done, total] = match[1] ? [Number(match[1]), 100] : [Number(match[2]), Number(match[3])];
+  return total ? Math.min(1, done / total) : null;
+}
 const question = $("#question");
 const viewer = $("#viewer");
 const player = $("#viewer video");
@@ -116,7 +127,8 @@ async function selectCourse(id) {
     const seconds = videos.reduce((sum, s) => sum + (s.duration_sec || 0), 0);
     $("#summary").textContent = [
       videos.length && plural(videos.length, "lecture"), pdfs && plural(pdfs, "PDF"),
-      seconds && Math.max(1, Math.floor(seconds / 60)) + " min"
+      seconds && Math.max(1, Math.floor(seconds / 60)) + " min",
+      course.sources.length && megabytes(materials.storage_bytes)
     ].filter(Boolean).join(" · ");
     question.disabled = !course.sources.some(s => s.status === "ready");
     updateSearch();
@@ -145,7 +157,7 @@ function locationText(hit) {
 
 function sourceStatus(source) {
   if (source.status === "processing") return "Processing · " + Math.round(source.progress * 100) + "%";
-  if (source.status === "failed") return source.error_message || "Import failed";
+  if (source.status === "failed") return (source.error_message || "Import failed") + " Remove it and add it again.";
   if (source.status !== "ready") return "Waiting to import";
   return source.duration_sec ? "Video · " + time(source.duration_sec) :
     source.page_count ? "PDF · " + plural(source.page_count, "page") : "PDF";
@@ -161,13 +173,14 @@ function removeButton(source) {
 }
 
 function showLibrary() {
-  reset(current.id ? "Course materials" : "Create your first course");
+  reset(current.id ? "Course materials" : "Welcome to LectureLens");
   $("#library").hidden = false;
+  $("#welcome").hidden = $("#welcome-settings").hidden = !!current.id;
   $("#materials").replaceChildren();
   $("#start").hidden = current.sources.length > 0;
   if (!current.sources.length) {
     status(current.id ? "Add a lecture or text PDF to this course." :
-      "Keep a subject’s lectures and notes together, then search them by question.");
+      "Create a course to start searching.");
     $("#start").textContent = current.id ? "Add material" : "Create a course";
     return;
   }
@@ -490,7 +503,7 @@ $("#rename-form").onsubmit = async event => {
 
 async function waitForImport(job, update) {
   while (job.job_id) {
-    if (job.stage) update(job.stage);
+    if (job.stage) update(job.stage, job.progress);
     await pause(500);
     job = await api("/api/imports/" + job.job_id);
   }
@@ -525,7 +538,8 @@ function confirmRemoval(source) {
       const report = message => { if (updated === current) status(message); };
       report("Material removed. Updating search…");
       const result = await waitForImport(job, report);
-      report(result.empty ? "Material removed." : result.calibrated ? "Search is ready." : "Search preview is available.");
+      report(result.empty ? "Material removed." : result.calibrated ? "Course ready. Ask a question below." :
+        "Search preview is available. Open Settings → Storage to repair search.");
     } catch (error) {
       if (dialog.open) $("#confirm [role=alert]").textContent = error.message;
       else if (current.id === course.id) status(error.message, true);
@@ -542,6 +556,7 @@ function showUpload() {
   if (!uploading) {
     $("#upload-form").reset();
     $("#progress").textContent = "";
+    setProgress($("#import-progress"), null);
     $("#destination").textContent = current.name;
   }
   $("#upload").showModal();
@@ -559,16 +574,22 @@ $("#upload-form").onsubmit = async event => {
   uploading = true;
   $("#upload-form button").disabled = $("#file").disabled = true;
   progress.textContent = "Copying " + file.name + "…";
+  const bar = $("#import-progress");
   try {
-    const job = await waitForImport(await api(url, body), message => {
+    const job = await waitForImport(await api(url, body), (message, fraction) => {
       progress.textContent = message;
+      setProgress(bar, fraction);
       if (course === current && !$("#upload").open) status(message);
     });
-    const saved = job.duplicate ? "This file is already in the course." : "Imported and indexed.";
-    progress.textContent = saved + (job.calibrated ? " Search is ready." :
-      " Calibration is incomplete. You can preview matches or choose the same file to retry.");
+    setProgress(bar, null);
+    progress.textContent = job.duplicate ?
+      "“" + file.name + "” is already in this course. No new copy was added." +
+        (job.calibrated ? " Search is ready." : " Search preview is available.") :
+      job.calibrated ? "Course ready. Ask a question below." :
+        "File saved. Course ready for search preview. Open Settings → Storage → Repair search index and calibration to run full search.";
     $("#upload-form").reset();
   } catch (error) {
+    setProgress(bar, null);
     progress.textContent = error.message;
   } finally {
     uploading = false;
@@ -593,26 +614,30 @@ async function readiness(id) {
   if (!id || current?.id !== id) return;
   $("#indexed").textContent = info.indexed + " of " + info.passages;
   $("#calibration").textContent = info.calibration;
-  $("#storage").textContent = (info.storage_bytes / 1048576).toLocaleString(undefined,
-    {maximumFractionDigits: 2}) + " MB";
+  $("#storage").textContent = megabytes(info.storage_bytes);
   $("#rebuild").disabled = !info.available || !info.passages || rebuilding;
 }
 
 let setupTimer = null;
-function showSetup(message, failed = false) {
+function showSetup(message, failed = false, running = false) {
   $("#model-progress").hidden = !message;
   $("#model-progress span").textContent = message;
+  const fraction = stageFraction(message);
+  setProgress($("#model-progress progress"), fraction);
+  setProgress($("#setup-progress"), fraction);
   $("#retry-setup").hidden = !failed;
-  $("#setup-models").disabled = !!message && !failed;
+  $("#setup-models").disabled = running;
   $("#setup-status").textContent = message || "Local models ready.";
 }
 
 async function checkSetup() {
   clearTimeout(setupTimer);
   const state = await api("/api/setup");
-  showSetup(state.status === "ready" ? "" : state.stage, state.status === "failed");
-  $("#setup-models").textContent = state.status === "ready" ? "Check local models" : "Download local models";
-  if (state.status === "running") {
+  const running = state.status === "running";
+  showSetup(state.status === "ready" ? "" : state.stage, state.status === "failed", running);
+  $("#setup-models").textContent = {ready: "Check local models", failed: "Retry setup",
+    running: "Downloading…"}[state.status] || "Download local models";
+  if (running) {
     setupTimer = setTimeout(() => checkSetup().catch(error => {
       showSetup(error.message, true);
     }), 500);
@@ -622,7 +647,7 @@ async function checkSetup() {
 }
 
 async function startSetup(automatic = false) {
-  showSetup("Checking local models…");
+  showSetup("Checking local models…", false, true);
   try {
     await api("/api/setup", {automatic});
     await checkSetup();
@@ -641,7 +666,8 @@ $("#rebuild").onclick = async () => {
   try {
     const job = await api("/api/courses/" + id + "/rebuild", {});
     const result = await waitForImport(job, stage => { message.textContent = stage; });
-    message.textContent = result.calibrated ? "Search is ready." : "Search preview only. Try adding more material.";
+    message.textContent = result.calibrated ? "Search is ready." :
+      "Search preview only. Add more material, then repair again.";
   } catch (error) {
     message.textContent = error.message;
   } finally {
@@ -654,13 +680,16 @@ $("#settings").onclick = async () => {
   drawer.close();
   $("#preferences").showModal();
   $("#course-status").hidden = !current?.id;
-  $("#course-status h3").textContent = current?.name || "";
+  $("#storage-empty").hidden = !!current?.id;
+  $("#course-name").textContent = current?.name || "";
   $("#rebuild").disabled = true;
   if (!rebuilding) $("#recovery").textContent = "";
-  for (const key of ["indexed", "calibration", "storage", "local_models"]) $("#" + key).textContent = "Checking…";
+  for (const key of ["indexed", "calibration", "storage", "local_models", "gemini_status"]) $("#" + key).textContent = "Checking…";
   $("#preferences [role=alert]").textContent = "";
   try {
     const [settings] = await Promise.all([api("/api/settings"), readiness(current?.id), checkSetup()]);
+    $("#gemini_status").textContent = settings.gemini_configured ? "Set in .env or environment." :
+      "Not set. Add GEMINI_API_KEY to the project’s .env file to use Gemini answers.";
     for (const key of ["whisper_model", "embedding_model", "reranker_model"]) {
       $("#" + key).textContent = settings[key];
     }
@@ -668,6 +697,7 @@ $("#settings").onclick = async () => {
     $("#preferences [role=alert]").textContent = error.message;
   }
 };
+$("#welcome-settings").onclick = () => $("#settings").click();
 
 $("#menu").onclick = () => {
   drawer.append($("#sidebar"));

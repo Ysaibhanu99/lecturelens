@@ -2,12 +2,12 @@
 
 ## Day 12 — Settings and onboarding
 
-- [ ] Organize Settings into Appearance, AI Answers, Search and Processing, and Storage.
-- [ ] Add a welcome screen that explains local search and optional Gemini answers.
-- [ ] Make automatic model download progress, resume and retry easier to find.
-- [ ] Show import stages, measurable progress and a clear course-ready message.
-- [ ] Improve duplicate-file notices, error messages and recovery instructions.
-- [ ] Show course storage usage alongside existing file management controls.
+- [x] Organize Settings into Appearance, AI Answers, Search and Processing, and Storage.
+- [x] Add a welcome screen that explains local search and optional Gemini answers.
+- [x] Make automatic model download progress, resume and retry easier to find.
+- [x] Show import stages, measurable progress and a clear course-ready message.
+- [x] Improve duplicate-file notices, error messages and recovery instructions.
+- [x] Show course storage usage alongside existing file management controls.
 
 ## Day 13 — Desktop polish
 

@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import logging
 from pathlib import Path, PureWindowsPath
+import re
 import sqlite3
 from subprocess import SubprocessError
 from tempfile import TemporaryDirectory
@@ -28,6 +29,15 @@ def _body() -> dict:
     if not isinstance(data, dict):
         abort(400, "Send a JSON object.")
     return data
+
+
+def _stage_progress(message: str) -> float | None:
+    """Read a 0..1 fraction from a stage message that reports a percent or a count."""
+    match = re.search(r"(\d+)%|(\d+) of (\d+)", message)
+    if not match:
+        return None
+    done, total = (int(match[1]), 100) if match[1] else (int(match[2]), int(match[3]))
+    return round(min(done, total) / total, 3) if total else None
 
 
 def _text(value: object) -> bool:
@@ -120,7 +130,7 @@ def create_app(database: Path = DATABASE) -> Flask:
     setup = {"status": "idle", "stage": "Local models are not installed yet."}
 
     def install_models():
-        def stage(message):
+        def stage(message, _progress=None):
             setup["stage"] = message
 
         try:
@@ -204,7 +214,8 @@ def create_app(database: Path = DATABASE) -> Flask:
         with closing(repo.connect(database)) as db:
             search = search_settings(db)
             return {"whisper_model": import_settings(db).whisper_model,
-                    "embedding_model": search.embedding_model, "reranker_model": search.reranker_model}
+                    "embedding_model": search.embedding_model, "reranker_model": search.reranker_model,
+                    "gemini_configured": bool(cloud.api_key())}
 
     @app.get("/api/status")
     def readiness():
@@ -265,10 +276,12 @@ def create_app(database: Path = DATABASE) -> Flask:
         if len(imports) == 8:
             imports.pop(next(iter(imports)))
         job_id = uuid4().hex
-        state = {"job_id": job_id, "stage": "Checking file…" if path else "Preparing course…"}
+        state = {"job_id": job_id, "stage": "Checking file…" if path else "Preparing course…",
+                 "progress": None}
 
         def stage(message):
             state["stage"] = message
+            state["progress"] = _stage_progress(message)
 
         job = (submit_upload(database, course_id, path, stage) if path else
                submit_rebuild(database, course_id, stage))
@@ -333,6 +346,9 @@ def create_app(database: Path = DATABASE) -> Flask:
                 """SELECT source_id, file_name, type, status, progress, error_message, duration_sec, page_count
                    FROM sources WHERE course_id=? ORDER BY source_id""", (course_id,))
             items = [dict(row) for row in rows]
+            folder = repo.course_folder(db, course_id)
+            storage = sum(p.stat().st_size for p in folder.rglob("*")
+                          if p.is_file() and p.resolve() == p)
         for item in items:
             if item["page_count"] is None:
                 del item["page_count"]
@@ -342,7 +358,7 @@ def create_app(database: Path = DATABASE) -> Flask:
             error = item["error_message"] or ""
             if "/" in error or "\\" in error:
                 item["error_message"] = "Import failed. See the local status command for details."
-        return {"sources": items}
+        return {"sources": items, "storage_bytes": storage}
 
     @app.post("/api/courses/<int:course_id>/sources")
     def upload(course_id):

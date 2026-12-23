@@ -54,11 +54,19 @@
       <div class="intro split"><h1 id="title">Loading courses…</h1><span class="meta" id="meta"></span></div>
       <div id="model-progress" hidden>
         <span role="status"></span>
+        <progress max="100" hidden></progress>
         <button class="add-action" id="retry-setup" hidden>Retry setup</button>
       </div>
       <div id="status" role="status"></div>
       <section id="library" hidden>
-        <button class="watch" id="start">Create a course</button>
+        <div id="welcome" hidden>
+          <p>LectureLens searches your lectures and PDFs on this device. Your files, questions and search history stay on your computer.</p>
+          <p>Gemini answers are optional. Tick the box below a question to send it and up to 5 matching passages to Google. Search works without it, even offline.</p>
+        </div>
+        <div class="row welcome-actions">
+          <button class="watch" id="start">Create a course</button>
+          <button class="add-action" id="welcome-settings" hidden>Open Settings</button>
+        </div>
         <ul id="materials"></ul>
       </section>
       <section id="results" hidden>
@@ -136,34 +144,51 @@
   <p>Choose a video or text PDF. LectureLens indexes the material and calibrates search on this device. This may take a few minutes.</p>
   <form id="upload-form">
     <input type="file" id="file" required aria-label="Select material" accept=".mp4,.mov,.mkv,.avi,.webm,.pdf">
+    <progress id="import-progress" max="100" hidden></progress>
     <p id="progress" role="status"></p>
     <button class="watch">Import file</button>
   </form>
 </dialog>
 <dialog id="preferences" aria-labelledby="settings-title">
-  {{ heading("settings-title", "Local settings") }}
-  <p>Search and history stay local. Opt in below the question for a Gemini answer on that search only. Set GEMINI_API_KEY in the project’s .env file.</p>
-  <div class="split appearance"><label for="theme">Appearance</label>
-    <select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
-  </div>
-  <dl>
-    <dt>Local models</dt><dd id="local_models"></dd>
-    <dt>Transcription</dt><dd id="whisper_model"></dd>
-    <dt>Embedding model</dt><dd id="embedding_model"></dd>
-    <dt>Reranker</dt><dd id="reranker_model"></dd>
-  </dl>
-  <button class="add-action" id="setup-models">Download local models</button>
-  <p id="setup-status" role="status"></p>
-  <section id="course-status" hidden>
-    <h3></h3>
-    <dl>
-      <dt>Indexed passages</dt><dd id="indexed"></dd>
-      <dt>Calibration</dt><dd id="calibration"></dd>
-      <dt>Course storage</dt><dd id="storage"></dd>
-    </dl>
-    <button class="add-action" id="rebuild">Repair search index and calibration</button>
+  {{ heading("settings-title", "Settings") }}
+  <section class="settings-section">
+    <h3>Appearance</h3>
+    <div class="split appearance"><label for="theme">Theme</label>
+      <select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
+    </div>
   </section>
-  <p id="recovery" role="status"></p>
+  <section class="settings-section">
+    <h3>AI Answers</h3>
+    <p>Search runs on this device. Gemini answers are optional: tick the box below a question to send that question and up to 5 matching passages to Google.</p>
+    <dl><dt>Gemini key</dt><dd id="gemini_status"></dd></dl>
+  </section>
+  <section class="settings-section">
+    <h3>Search and Processing</h3>
+    <dl>
+      <dt>Local models</dt><dd id="local_models"></dd>
+      <dt>Transcription</dt><dd id="whisper_model"></dd>
+      <dt>Embedding model</dt><dd id="embedding_model"></dd>
+      <dt>Reranker</dt><dd id="reranker_model"></dd>
+    </dl>
+    <button class="add-action" id="setup-models">Download local models</button>
+    <progress id="setup-progress" max="100" hidden></progress>
+    <p id="setup-status" role="status"></p>
+    <p class="hint">Downloads resume from the saved part if they stop. Choose Retry setup after a failure.</p>
+  </section>
+  <section class="settings-section">
+    <h3>Storage</h3>
+    <p id="storage-empty" hidden>Open a course to see its storage use.</p>
+    <div id="course-status" hidden>
+      <h4 id="course-name"></h4>
+      <dl>
+        <dt>Indexed passages</dt><dd id="indexed"></dd>
+        <dt>Calibration</dt><dd id="calibration"></dd>
+        <dt>Storage used</dt><dd id="storage"></dd>
+      </dl>
+      <button class="add-action" id="rebuild">Repair search index and calibration</button>
+      <p id="recovery" role="status"></p>
+    </div>
+  </section>
   <p role="alert"></p>
 </dialog>
 <dialog id="viewer" aria-labelledby="viewer-title">

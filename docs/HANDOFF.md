@@ -1,14 +1,16 @@
 # Handoff — 2026-12-23
 
-Goal: replace Ollama embeddings with pinned local ONNX BGE-M3 and add one-time model setup.
+Goal: finish Day 12 Settings grouping and onboarding items from `normal.md`.
 
 Verified state:
-- `core/models.py` downloads and verifies BGE-M3, MiniLM and Whisper Base from pinned Hugging Face revisions.
-- `core/search/embed.py` embeds on CPU with ONNX Runtime, CLS pooling and unit vectors; `core/ingest/transcribe.py` uses verified local Whisper files.
-- `core/ingest/importer.py` `prepare_models` installs models and rebuilds outdated course indexes.
-- `app/api.py` adds `GET/POST /api/setup`; `app/main.py` adds `setup`; Settings UI shows model status and a download button.
-- README updated for setup.
+- Settings dialog has Appearance, AI Answers, Search and Processing, and Storage sections. AI Answers shows whether the Gemini key is set.
+- No-course view is a welcome screen that explains local search and optional Gemini answers.
+- Model setup progress and retry appear in the workspace banner and Settings. Setup stays clickable only while idle or failed.
+- Upload dialog shows stage text and a progress bar from job progress. PDF sources now report progress.
+- Duplicate and failed-file notices include recovery steps. Course-ready messages are explicit.
+- Course storage appears in the header summary; `/api/courses/<id>/sources` returns `storage_bytes`.
+- `normal.md` Day 12 boxes are checked.
 
-Checks: `.venv/Scripts/python.exe -m pytest -q` passed 117 tests. Live `embed.embed` on the local BGE-M3 model returned two normalized 1024-d vectors. The workspace now starts setup automatically.
+Checks: `.venv/Scripts/python.exe -m pytest -q` passed 117 tests. `node --check ui/static/js/workspace.js` passed. UI was not viewed in a browser or desktop window.
 
-The clean model download and resume check passed. Three local indexes were rebuilt and recalibrated from saved passages.
+Next: Day 13 desktop polish.

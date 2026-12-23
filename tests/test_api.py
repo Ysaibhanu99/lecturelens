@@ -75,7 +75,8 @@ def test_workspace_assets_history_and_settings(client, course):
         assert url.encode() in page.data
         assert client.get(url).status_code == 200
     assert set(client.get("/api/settings").json) == {
-        "whisper_model", "embedding_model", "reranker_model"}
+        "whisper_model", "embedding_model", "reranker_model", "gemini_configured"}
+    assert client.get("/api/settings").json["gemini_configured"] is True
     for course_id, query in [(1, "first"), (2, "other"), (1, "next"), (1, "first")]:
         repo.log_search(course, course_id, query, None, "local", "local", 1, [])
     assert client.get("/api/courses/1/history").json == {"questions": ["first", "next"]}
@@ -233,7 +234,7 @@ def test_course_validation_and_browser_isolation(client):
     response = client.get(url)
     assert response.json == {"courses": [{"course_id": 1, "name": "X"}]}
     assert response.headers["Cache-Control"] == "no-store"
-    assert client.get("/api/courses/1/sources").json == {"sources": []}
+    assert client.get("/api/courses/1/sources").json == {"sources": [], "storage_bytes": 0}
     assert client.get("/api/courses/99/sources").status_code == 404
     assert "Import" in finish(client, submit(client)).json["error"]
 
@@ -292,8 +293,9 @@ def test_source_status_is_scoped_and_private(client, course):
         course.execute("UPDATE sources SET status='processing', progress=0.4 WHERE source_id=1")
         course.execute("UPDATE sources SET status='failed', error_message=? WHERE source_id=2",
                        (r"Access denied C:\private\notes.pdf",))
-    sources = client.get("/api/courses/1/sources").json["sources"]
-    assert len(sources) == 2
+    data = client.get("/api/courses/1/sources").json
+    sources = data["sources"]
+    assert data["storage_bytes"] == 0 and len(sources) == 2
     assert sources[0] == dict(source_id=1, file_name="demo.mp4", type="video",
                               progress=0.4, status="processing", error_message=None)
     assert sources[1]["error_message"] and "private" not in str(sources)
@@ -314,6 +316,7 @@ def test_repair_reports_progress_and_blocks_removal(client, course, monkeypatch)
         assert started.wait(5)
         response = client.get(job.location)
         assert response.status_code == 202 and "4 of 9" in response.json["stage"]
+        assert response.json["progress"] == 0.444
         assert client.delete("/api/courses/1/sources/1", json={"confirmed": True}).status_code == 429
     finally:
         resume.set()

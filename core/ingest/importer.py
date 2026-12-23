@@ -117,7 +117,7 @@ def _prepare_search(database: Path, course_id: int, stage: Callable[[str], None]
                     "Check local models and course storage.")
                 prefix = "Course updated." if force else "File saved."
                 raise IndexingError(f"{prefix} Indexing failed. {detail} "
-                                    "Retry from Settings.") from error
+                                    "Open Settings → Storage and choose Repair search index and calibration.") from error
         try:
             stage("Checking and calibrating search…")
             calibrated = auto_calibrate(db, course_id, lambda done, total:
@@ -184,9 +184,11 @@ def _process(db: sqlite3.Connection, source_id: int, path: Path, stored: Path,
         if stored.suffix == ".pdf":
             stage("Extracting PDF text…")
             pages = extract_pages(stored)
+            progress(0.5)
             page_count = len(pages)
             stage("Creating PDF passages…")
             chunks = pdf_chunks(pages, settings)
+            progress(0.7)
         else:
             def transcribing(fraction):
                 stage(f"Transcribing lecture · {fraction:.0%}")
