@@ -11,29 +11,55 @@
 
 ## Day 13 — Desktop polish
 
-- [ ] Check layout, spacing and contrast across window sizes and themes.
+- [ ] Inspect every desktop screen in light, dark and system themes. Check typography, alignment, spacing and contrast.
+- [ ] Fix clipping, scrolling and navigation at small window sizes and higher display scaling.
 - [ ] Improve navigation and empty states for new courses and missing materials.
-- [ ] Add keyboard shortcuts and check keyboard focus throughout the workspace.
+- [ ] Add keyboard shortcuts and verify accessible labels, tab order, visible focus and focus restoration after dialogs close.
 - [ ] Add About and Help sections with setup and troubleshooting instructions.
-- [ ] Test existing desktop workflows after the UI changes.
 - [ ] Prepare installer artwork using the existing Page Turn branding.
+
+### First run and Settings
+
+- [ ] Show the total download size and check free disk space before downloading. Link low-space warnings to Storage.
+- [ ] Show downloaded and remaining MB, overall progress and individual readiness for BGE-M3, MiniLM and Whisper.
+- [ ] Show when local search is ready, explain that Gemini is optional and offer a clear way into the workspace.
+- [ ] Offer download, resume and retry actions for missing or interrupted model files.
+- [ ] Allow selection of supported transcription models, keep the embedding model read-only and explain calibration status.
+- [ ] Direct missing-key errors to AI Answers and keep local sources accessible when Gemini quota runs out.
+
+### Imports, recovery and storage
+
+- [ ] Supply structured stage, completed and total values from the backend. Stop parsing progress from message text.
+- [ ] Show completed, active and pending import stages. Use percentages only for measurable work and distinguish stage progress from overall progress.
+- [ ] Keep progress visible on the course dashboard after the import dialog closes. Distinguish full search readiness from preview mode.
+- [ ] Offer retry for failed imports, repair for missing indexes and text-layer instructions for scanned PDFs.
+- [ ] Show individual file sizes, course totals by file type, transcript and index sizes, shared model storage and free disk space.
+- [ ] Add an Open storage folder action. Identify incomplete downloads and confirm before removing unused managed files. Preserve originals and files needed for resume.
+- [ ] Retest existing desktop workflows after the UI changes.
 
 ## Day 14 — Testing and project documentation
 
-- [ ] Run the regression suite and record failures with steps to reproduce them.
-- [ ] Manually check import, search, citation navigation, copying and offline use.
+- [ ] Run the full regression suite and JavaScript syntax checks. Record failures with reproduction steps and expected and actual results.
+- [ ] Test fresh setup in temporary storage, including missing models, insufficient space, interrupted downloads, resume and retry.
+- [ ] Test video and PDF imports, duplicate uploads, scanned PDFs, failed import recovery and progress after closing the dialog.
+- [ ] Verify offline import, search, playback and index repair after setup. Check Gemini opt-in, missing credentials and quota fallback.
+- [ ] Verify PDF page navigation, video timestamps, switching matches and copying answers with references.
+- [ ] Test course and file deletion in a disposable library. Check cancellation, confirmation, locked files, recovery and preservation of originals.
+- [ ] Restart the app and verify saved preferences, selected course, history and model readiness.
+- [ ] Recheck keyboard navigation, accessibility, themes and responsiveness in the desktop window.
 - [ ] Capture demonstration screenshots using sample materials.
 - [ ] Update the architecture diagram to show embedded ONNX and optional Gemini.
 - [ ] Prepare the college project documentation and presentation.
 - [ ] Organize independent human-written questions when available. Keep the
       [blank template](eval/human_questions_template.csv) empty and completed sheets private.
-- [ ] Record complex bugs and accuracy issues for follow-up.
+- [ ] Hand off complex bugs and accuracy issues to the [intelligent-model checklist](intelligent.md).
 
 ## After the authentication design is decided
 
-- [ ] Design login and registration screens for the agreed sign-in options.
+- [ ] If accounts are approved, design login and registration screens for the agreed sign-in options.
 
 ## At the end of each day
 
-- [ ] Save the progress report as a Word document only in `local-only/Documentation`.
+- [ ] Save the Day 13 progress report as a .docx only in `local-only/Documentation`.
+- [ ] Save the Day 14 progress report as a .docx only in `local-only/Documentation`.
 - [ ] Run relevant checks, review staged files, commit, push and verify the remote commit.

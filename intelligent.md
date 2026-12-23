@@ -4,33 +4,43 @@
 
 - [ ] Investigate irrelevant PDF citations while preserving split pages, exact identifiers and multi-page answers.
 - [ ] Improve video passage selection and verify timestamps against labelled intervals.
-- [ ] Improve rejection of unsupported questions. Track not-found accuracy and false declines together.
+- [ ] Investigate unsupported PDF questions and near-misses. Compare automatic and labelled calibration and track not-found accuracy and false declines together.
+- [ ] Check keyword and identifier matching, irrelevant secondary citations and evidence spanning multiple pages or timestamps.
 - [ ] Test whether each cited passage supports the claim. Check misleading questions, conflicting evidence and instructions embedded in documents.
 - [ ] Reproduce and fix complex bugs recorded during the [normal-model tasks](normal.md). Add regression tests.
 - [ ] Compare retrieval changes against the optimized ONNX baseline. Label all tuning runs as development results.
 
-## After the quota reset — Credentials and authentication
+## Day 16 — Credential security and authentication decision
 
+- [ ] Add masked Gemini key entry, Show/Hide and Test connection in AI Answers. Distinguish invalid credentials, quota exhaustion and connection failures.
 - [ ] Store Gemini keys in Windows Credential Manager. Test saving, replacing and removing keys, including the development environment fallback.
+- [ ] Verify that key values stay out of logs, SQLite, exports and Git. Keep per-question cloud consent and limit requests to the question and selected passages.
 - [ ] Decide whether accounts are needed before packaging. Agree on guest access, offline use, sign-in methods and whether users need synchronization.
 
-### Only if accounts are approved
+## Day 17 — Authentication only if accounts are approved
 
-- [ ] Design authentication, session expiry, logout and account recovery.
+- [ ] Implement the approved sign-in methods, session expiry, logout, account recovery and agreed offline behaviour.
 - [ ] Migrate existing local data to user profiles with a verified backup and rollback plan.
 - [ ] Test isolation of courses, files, indexes, history, settings and credentials between users.
 - [ ] Integrate Google OAuth if selected and test cancelled sign-ins and expired sessions.
 - [ ] If cross-device synchronization is approved, define what leaves the device and how to handle conflicts, deletions and offline edits.
 
-## Windows packaging and release checks
+## Day 18 — Windows executable and installer
 
 - [ ] Build the Windows executable with PyInstaller and resolve native library and asset dependencies.
-- [ ] Build the Inno Setup installer. Verify WebView2, FFmpeg, FFprobe and automatic model downloads on a clean Windows machine without Python or Ollama.
+- [ ] Build the Inno Setup installer using the Page Turn artwork. Resolve dependency and installation failures.
+
+## Day 19 — Clean-machine testing and security audit
+
+- [ ] Verify WebView2, FFmpeg, FFprobe and automatic model downloads on a clean Windows machine without Python or Ollama.
 - [ ] Test interrupted setup, offline use, upgrades and course preservation. Measure peak RAM on an 8 GB laptop.
 - [ ] Audit credential handling, cloud consent, local API access, file boundaries and model integrity before release.
 
-## Final evaluation — Pending independent human-written questions
+## Day 20 — Release preparation and final evaluation
+
+Final evaluation remains pending until independent human-written questions are available.
 
 - [ ] Finish retrieval tuning and freeze the configuration before scoring the independent set.
 - [ ] Verify at least 60 human-written questions and their source labels, including at least 30% unanswerable questions. Exclude AI drafts and calibration probes.
 - [ ] Measure retrieval, citation accuracy, answer grounding, rejection rates and latency. Save reproducible results separately from development runs.
+- [ ] Review release blockers, known limitations, backup and rollback instructions, installer checks and demonstration readiness.
