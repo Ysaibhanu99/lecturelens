@@ -8,6 +8,7 @@
 - [x] Show import stages, measurable progress and a clear course-ready message.
 - [x] Improve duplicate-file notices, error messages and recovery instructions.
 - [x] Show course storage usage alongside existing file management controls.
+- [x] Save the Day 12 progress report as a .docx in `local-only/Documentation`.
 
 ## Day 13 — Desktop polish
 
@@ -24,7 +25,7 @@
 - [x] Show downloaded and remaining MB, overall progress and individual readiness for BGE-M3, MiniLM and Whisper.
 - [x] Show when local search is ready, explain that Gemini is optional and offer a clear way into the workspace.
 - [x] Offer download, resume and retry actions for missing or interrupted model files.
-- [x] Allow selection of supported transcription models, keep the embedding model read-only and explain calibration status.
+- [x] Show the provisioned Whisper Base model, keep the embedding model read-only and explain calibration status.
 - [x] Direct missing-key errors to AI Answers and keep local sources accessible when Gemini quota runs out.
 
 ### Imports, recovery and storage
@@ -36,6 +37,14 @@
 - [x] Show individual file sizes, course totals by file type, transcript and index sizes, shared model storage and free disk space.
 - [x] Add an Open storage folder action. Identify incomplete downloads and confirm before removing unused managed files. Preserve originals and files needed for resume.
 - [x] Retest existing desktop workflows after the UI changes.
+
+### Day 13 follow-up
+
+- [x] Restrict transcription to the automatically provisioned model and handle older unsupported settings safely.
+- [x] Protect failed-import retry admission with the import lock.
+- [x] Separate media and transcript bytes in storage totals.
+- [x] Run 122 automated tests and the JavaScript syntax check. Verify welcome and Settings in an isolated WebView2 window.
+- [ ] Verify full desktop import and playback flows during Day 14.
 
 ## Day 14 — Testing and project documentation
 
