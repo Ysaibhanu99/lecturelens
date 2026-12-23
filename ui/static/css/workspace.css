@@ -137,7 +137,7 @@ dialog dd { margin:0 }
 #sheet { overflow:auto; max-height:59vh; background:var(--paper); margin-top:8px }
 #sheet img { display:block; margin:auto }
 #viewer-title { max-width:90% }
-#viewer [role=alert]:empty,#recovery:empty,#preferences [role=alert]:empty { display:none }
+#viewer [role=alert]:empty,#recovery:empty,#setup-status:empty,#preferences [role=alert]:empty { display:none }
 .viewer-actions { margin-top:12px }
 #viewer video { margin:0; align-self:center }
 #drawer { padding:0; margin:0; width:min(320px,92vw); height:100dvh; max-height:none; border-radius:0 }

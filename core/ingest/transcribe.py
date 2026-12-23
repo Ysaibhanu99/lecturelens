@@ -5,7 +5,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from core.settings import ImportSettings
+from core.models import WHISPER_FILES, verified
+from core.settings import ImportSettings, MODELS_DIR
 
 if TYPE_CHECKING:
     from faster_whisper import WhisperModel
@@ -16,10 +17,12 @@ def load_model(name: str) -> "WhisperModel":
     from faster_whisper import WhisperModel
     from faster_whisper.utils import download_model
 
-    try:
-        folder = Path(download_model(name, local_files_only=True))
-    except OSError as exc:
-        raise ValueError(f"Whisper {name} is not cached. Choose an installed model.") from exc
+    folder = MODELS_DIR / "whisper-base"
+    if name != "base" or not all(verified(folder / f, spec) for f, spec in WHISPER_FILES.items()):
+        try:
+            folder = Path(download_model(name, local_files_only=True))
+        except OSError as exc:
+            raise ValueError(f"Whisper {name} is missing. Retry setup or choose an installed model.") from exc
     if not all((folder / file).is_file() for file in ("tokenizer.json", "model.bin", "config.json")):
         raise ValueError(f"Whisper {name} cache is incomplete")
     return WhisperModel(str(folder), device="cpu", compute_type="int8", local_files_only=True)

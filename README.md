@@ -2,7 +2,7 @@
 
 LectureLens is a Windows study tool in development. Search a course's recorded lectures and text PDFs in plain English to find a video timestamp or PDF page. If the course has no strong match, the response is “This wasn't covered in your material.”
 
-**Day 11 — Evidence checks and answer copying.** The desktop and browser share the same local Flask API and course library. Search returns passages by default. Local answer generation is deferred. Ollama still provides embeddings.
+**Day 11 — Evidence checks and answer copying.** The desktop and browser share the same local Flask API and course library. Search returns passages by default. Local answer generation is deferred. Local ONNX BGE-M3 provides embeddings after a one-time model setup.
 
 For a generated answer, put a plain `GEMINI_API_KEY=...` line in the ignored project `.env` file. A process environment variable of the same name takes precedence. Check the Gemini box below the question for each search. A calibrated match sends the question and up to five labelled passages to Gemini 3.1 Flash-Lite. Google may use free-tier submissions to improve products. Keep sensitive material local.
 
@@ -13,6 +13,8 @@ The [Page Turn logo kit](docs/LectureLens-Page-Turn.zip) includes the vector art
 ## Start here
 
 On a configured Windows machine, **double-click [LectureLens.pyw](LectureLens.pyw)**. The launcher uses the project's virtual environment and Microsoft Edge WebView2. It opens one desktop window and starts the local service, or reuses a running LectureLens development server. Closing the window stops only the server started by that window. If Windows has no Python file association, run `.\.venv\Scripts\python.exe -m app.desktop` from the project folder.
+
+On first run, open **Settings** and select **Download local models**, or run `.\.venv\Scripts\python.exe -m app.main setup`. Setup downloads and verifies BGE-M3, MiniLM and Whisper Base into `data/models`, then rebuilds course indexes that need it. Internet access is needed only for this download.
 
 **Settings → Appearance** follows Windows by default. Choose Light or Dark to override it. The desktop profile remembers the theme and last selected course across launches. Browser preferences are separate.
 
@@ -36,12 +38,12 @@ From the project folder, start the development server in PowerShell. Stop it wit
 Open [LectureLens](http://127.0.0.1:5000/) in Edge. The server listens only on `127.0.0.1:5000`. The API accepts same-origin browser requests and local command-line clients. Any program running locally can access it.
 
 - Pick a course in the sidebar or below the question box. Use the plus beside **My courses** to create one. On small screens, select **LectureLens** to open the sidebar.
-- Use **Add material** to import a local video or text PDF. The upload job rebuilds both course indexes and automatically calibrates search in the background. Wait for **Search is ready**. Local Ollama and the cached reranker must be available.
+- Use **Add material** to import a local video or text PDF. The upload job rebuilds both course indexes and automatically calibrates search in the background. Wait for **Search is ready**. Local models must be set up first.
 - If calibration cannot finish, **Search preview** shows suggestions without recording a decision. Choosing the same file again retries incomplete setup and reuses stored passages. A duplicate with a current calibration skips the sweep.
 - Ask a question at the bottom. Enter submits, Shift+Enter adds a line. Selecting a recent question fills the box for editing. Only a submitted search updates history.
 - Select a timestamp, timeline marker or **Play passage** to start up to two seconds before the match. PDF citations open on the cited page. Use the page arrows and zoom controls to explore the PDF, or open the original for text selection. Match arrows move between search results. Escape closes the viewer.
 - Open **…** beside the course name to rename or delete the course. **Remove** beside a file deletes its managed copy and passages, then rebuilds search for the remaining material. Both destructive actions require confirmation. Original files outside LectureLens stay untouched.
-- **Settings** shows Ollama availability, model names, indexed passages, calibration and storage for the selected course. Use **Repair search index and calibration** to rebuild from saved passages and retry incomplete calibration without retranscribing. A current calibration is preserved.
+- **Settings** shows local model readiness, model names, indexed passages, calibration and storage for the selected course. Use **Download local models** to fetch and verify missing model files. Use **Repair search index and calibration** to rebuild from saved passages and retry incomplete calibration without retranscribing. A current calibration is preserved.
 
 | Request | JSON body | Response |
 | --- | --- | --- |
@@ -57,7 +59,9 @@ Open [LectureLens](http://127.0.0.1:5000/) in Edge. The server listens only on `
 | GET `/api/media/{source_id}` | | Managed MP4 or PDF with byte ranges |
 | GET `/api/media/{source_id}/pages/3` | | Locally rendered PNG for page 3 of a ready PDF |
 | GET `/api/health` | | Plain text service name for the launcher |
-| GET `/api/status?course_id=1` | | Ollama availability, index and calibration status and course storage in bytes |
+| GET `/api/status?course_id=1` | | Local embedding model status, index and calibration status and course storage in bytes |
+| GET `/api/setup` | | Setup `status` (`idle`, `running`, `ready` or `failed`) and `stage` |
+| POST `/api/setup` | `{}` | Starts local model download and index update in the background |
 | GET `/api/courses/1/history` | | Up to eight recent distinct questions for the selected course |
 | GET `/api/settings` | | Configured local model names |
 | POST `/api/search` | `{"course_id":1,"question":"What is ValueError?","use_cloud":false}` | 202 with `job_id` and a `Location` header. Set `use_cloud` to true only with consent for this question. |
@@ -107,7 +111,7 @@ Use `python -m app.main rename 1 "Python programming"` to rename a course. The c
 
 ## Search an imported course
 
-Start the local Ollama service with the installed `qllama/bge-m3:latest` embedding model. Indexing, semantic search and hybrid search use the loopback address `127.0.0.1:11434`. They do not download models. Run the following in the shell opened by `start.bat`, substituting the ID from `list`.
+Embeddings run on the local CPU with BGE-M3 INT8 from `data/models/bge-m3` through ONNX Runtime. Imports and searches never download models; setup must run first. Run the following in the shell opened by `start.bat`, substituting the ID from `list`.
 
 ```bat
 python -m app.main index 1
@@ -116,7 +120,7 @@ python -m app.main search 1 "How do I handle an invalid number?" --mode semantic
 python -m app.main search 1 "ValueError" --mode keyword
 ```
 
-Run the index command after a CLI import batch or an embedding model change. Workspace uploads already run it in the background. The indexer reads existing SQLite passages without retranscribing. It stores both indexes in `data/courses/<course_id>/search.zip`. After indexing, keyword search works with Ollama stopped.
+Run the index command after a CLI import batch or an embedding model change. Workspace uploads already run it in the background. The indexer reads existing SQLite passages without retranscribing. It stores both indexes in `data/courses/<course_id>/search.zip`. After indexing, keyword search works without the embedding model.
 
 - **Hybrid** takes up to 20 candidates per method. Reciprocal Rank Fusion adds `1 / (60 + rank)` for each list in which a passage appears. Ranks start at 1. Each chunk appears once, with ties settled by ascending chunk ID. The pipeline keeps 20 candidates and the CLI shows the first five by default.
 - **Semantic** uses normalized 1,024-dimensional BGE-M3 vectors and FAISS cosine ranking. It can return close neighbours for unrelated questions.
@@ -126,11 +130,7 @@ The separate modes show up to 20 candidates each. Each result includes a rank, c
 
 ### Rerank and decline weak matches
 
-For a fresh installation, download MiniLM once with the activated project environment. Skip this step if the model is already cached.
-
-```bat
-python -c "from fastembed.rerank.cross_encoder import TextCrossEncoder; TextCrossEncoder('Xenova/ms-marco-MiniLM-L-6-v2', cache_dir='data/models/reranker', cuda=False)"
-```
+On first run, open **Settings** and select **Download local models**, or run `.\.venv\Scripts\python.exe -m app.main setup`. Setup downloads and verifies BGE-M3, MiniLM and Whisper Base into `data/models`, then rebuilds course indexes that need it. Internet access is needed only for this download.
 
 Workspace uploads automatically estimate a course cutoff with `auto_terms_v1`. The app samples up to eight distinct terms from passages spread across the course. It pairs these lookups with up to five questions whose main topic word is absent from the entire course, preferring questions that share other words with the material. The same hybrid search, reranker and threshold sweep as the CLI run locally. No probe text or results enter student history. If too few terms are available or the sweep cannot distinguish the two groups, the course stays in preview.
 
@@ -195,13 +195,9 @@ Then run the two commands under **Start here**. The pinned environment includes 
 
 Run `.\start.bat` from PowerShell or double-click it. It opens Command Prompt in this folder, activates the virtual environment and loads the three Hugging Face download settings from `.env`. It copies [.env.example](.env.example) when the local file is missing. Use plain, unquoted `KEY=value` lines. Direct Python commands inherit the current shell's environment and do not load this file.
 
-Database setup, PDF import and tests require no model download. Video import loads faster-whisper from the local Hugging Face cache on CPU using INT8. The importer never downloads missing models. If Base is missing, use the following optional one-time command only when online.
+On first run, open **Settings** and select **Download local models**, or run `.\.venv\Scripts\python.exe -m app.main setup`. Setup downloads and verifies BGE-M3, MiniLM and Whisper Base into `data/models`, then rebuilds course indexes that need it. Internet access is needed only for this download.
 
-```bat
-python -c "from faster_whisper import WhisperModel; WhisperModel('base', device='cpu', compute_type='int8')"
-```
-
-The defaults in [core/settings.py](core/settings.py) control model size, time windows, overlap and PDF length limits. Phase 1 does not use Ollama, embeddings, a reranker or an API key.
+The defaults in [core/settings.py](core/settings.py) control model size, time windows, overlap and PDF length limits. Phase 1 does not use embeddings, a reranker or an API key.
 
 ## Project map
 
@@ -210,6 +206,7 @@ The defaults in [core/settings.py](core/settings.py) control model size, time wi
 | [app/](app/) | Command-line tools and the local Flask API |
 | [core/db/](core/db/) | SQLite connection and [initial schema](core/db/schema.sql) |
 | [core/settings.py](core/settings.py) | Local database, course and model paths |
+| [core/models.py](core/models.py) | Pinned model downloads and file verification |
 | [core/ingest/](core/ingest/) | Video preparation, transcription, PDF extraction, chunking and background import |
 | [core/search/](core/search/) | BGE-M3, FAISS, BM25L, rank fusion, MiniLM reranking and relevance gate |
 | [core/llm/](core/llm/) | Gemini answers and local evidence validation |

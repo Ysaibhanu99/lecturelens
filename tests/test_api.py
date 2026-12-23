@@ -322,11 +322,11 @@ def test_repair_reports_progress_and_blocks_removal(client, course, monkeypatch)
 
 def test_offline_status_retains_local_material(client, course, monkeypatch):
     def offline(settings):
-        raise api.SearchSetupError("Ollama offline")
+        raise api.SearchSetupError("BGE-M3 unavailable")
 
     monkeypatch.setattr(embed, "model_digest", offline)
     info = client.get("/api/status?course_id=1").json
-    assert not info["available"] and info["ollama"] == "Ollama offline"
+    assert not info["available"] and info["embedding_status"] == "BGE-M3 unavailable"
     assert info["passages"] == 2 and info["indexed"] == 0
     assert client.get("/api/health").data == b"LectureLens"
 
@@ -377,13 +377,10 @@ def test_search_citations_decline_and_single_log_per_job(client, course, monkeyp
     assert response.status_code == 503 and "index" in response.json["error"]
     pipeline.build_index(course, 1)
     with monkeypatch.context() as patch:
-        def offline(*args):
-            raise ConnectionRefusedError
-
-        patch.setattr(embed, "model_digest", lambda settings: embed._request("/api/tags"))
-        patch.setattr(embed.HTTPConnection, "connect", offline)
+        patch.setattr(embed, "model_digest",
+                      lambda settings: (_ for _ in ()).throw(api.SearchSetupError("BGE-M3 unavailable")))
         response = finish(client, submit(client))
-        assert response.status_code == 503 and "Ollama" in response.json["error"]
+        assert response.status_code == 503 and "BGE-M3" in response.json["error"]
     response = finish(client, submit(client))
     assert response.status_code == 503 and "calibration" in response.json["error"]
     monkeypatch.setattr(gate, "threshold", lambda *args: 0)
@@ -438,3 +435,55 @@ def test_busy_worker_does_not_block_requests_or_expose_errors(client, course, mo
     assert response.status_code == 503 and "private" not in response.json["error"]
     monkeypatch.setattr(api, "monotonic", lambda: time.monotonic() + 301)
     assert client.get(url).status_code == 404
+
+
+def test_model_setup_runs_in_background_and_blocks_changes(client, course, monkeypatch):
+    started, release = Event(), Event()
+    stages = []
+
+    def prepare(database, stage):
+        stages.append(database.name)
+        stage("Downloading BGE-M3…")
+        started.set()
+        assert release.wait(10)
+
+    monkeypatch.setattr(api, "prepare_models", prepare)
+    assert client.get("/api/setup").json == {
+        "status": "idle", "stage": "Local models are not installed yet."}
+    assert client.post("/api/setup", json=[]).status_code == 400
+    response = client.post("/api/setup", json={})
+    try:
+        assert response.status_code == 200 and started.wait(5)
+        assert client.get("/api/setup").json == {
+            "status": "running", "stage": "Downloading BGE-M3…"}
+        assert client.post("/api/setup", json={}).json["status"] == "running"
+        assert client.delete("/api/courses/1", json={"confirmed": True}).status_code == 409
+    finally:
+        release.set()
+    deadline = time.monotonic() + 5
+    while client.get("/api/setup").json["status"] == "running" and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert client.get("/api/setup").json == {"status": "ready", "stage": "Local models ready."}
+    assert stages == ["test.db"]
+
+
+def test_model_setup_failure_hides_private_error_paths(client, monkeypatch):
+    def fail(message):
+        return lambda database, stage: (_ for _ in ()).throw(message)
+
+    def wait():
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            state = client.get("/api/setup").json
+            if state["status"] != "running":
+                return state
+            time.sleep(0.01)
+        pytest.fail("Setup did not finish")
+
+    monkeypatch.setattr(api, "prepare_models", fail(api.SearchSetupError("Not enough space.")))
+    client.post("/api/setup", json={})
+    assert wait() == {"status": "failed", "stage": "Not enough space."}
+    monkeypatch.setattr(api, "prepare_models", fail(OSError(r"C:\private\models\model.bin")))
+    client.post("/api/setup", json={})
+    state = wait()
+    assert state["status"] == "failed" and "private" not in state["stage"]

@@ -16,7 +16,7 @@ def revision(model: str) -> str:
     folder = MODELS_DIR / "reranker" / ("models--" + model.replace("/", "--"))
     ref = folder / "refs" / "main"
     if not ref.is_file():
-        raise SearchSetupError(f"Missing local reranker {model}. See README for setup.")
+        raise SearchSetupError(f"Missing local reranker {model}. Retry model setup.")
     version = ref.read_text(encoding="utf-8").strip()
     if not re.fullmatch("[a-f0-9]{40}", version):
         raise ValueError("Invalid cached reranker revision")
@@ -46,7 +46,7 @@ def ranked_scores(question: str, texts: list[str], model: str,
         return []
     query = split_identifiers(question.strip())
     passages = [split_identifiers(t) for t in texts]
-    scores = [float(s) for s in _encoder(model, version).rerank(query, passages)]
+    scores = [float(s) for s in _encoder(model, version).rerank(query, passages, batch_size=4)]
     if len(scores) != len(texts) or not all(map(isfinite, scores)):
         raise ValueError("Reranker returned invalid scores")
     return sorted(enumerate(scores), key=lambda item: -item[1])

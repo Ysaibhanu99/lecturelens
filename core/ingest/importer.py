@@ -9,13 +9,14 @@ from pathlib import Path
 import shutil
 import sqlite3
 
+from core import models
 from core.db import repo
 from core.ingest.chunker import pdf_chunks, video_chunks
 from core.ingest.pdf_text import extract_pages
 from core.ingest.transcribe import transcribe
 from core.ingest.video import FORMATS, prepare_video
-from core.search import SearchSetupError, pipeline
-from core.settings import ImportSettings, import_settings
+from core.search import SearchSetupError, embed, pipeline
+from core.settings import ImportSettings, import_settings, search_settings
 from eval.run_eval import auto_calibrate
 
 _worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ingest")
@@ -23,6 +24,19 @@ _worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ingest")
 
 class IndexingError(RuntimeError):
     """The original and chunks are safe, but building the index failed."""
+
+
+def prepare_models(database: Path, stage: Callable[[str], None]) -> None:
+    """Install the local models before rebuilding incompatible course indexes."""
+    models.install(stage)
+    with closing(repo.connect(database)) as db:
+        digest = embed.model_digest(search_settings(db))
+        courses = db.execute("SELECT course_id FROM courses ORDER BY course_id").fetchall()
+        for course_id, in courses:
+            info = pipeline.index_status(db, course_id, digest)
+            if info["calibration"] == "Rebuild needed":
+                stage(f"Updating search for course {course_id}…")
+                _prepare_search(database, course_id, stage, True)
 
 
 def submit_import(database: Path, course_id: int, path: Path) -> Future[tuple[int, bool]]:

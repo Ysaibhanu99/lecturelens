@@ -14,7 +14,7 @@ MODELS_DIR = DATA_DIR / "models"
 class SearchSettings:
     """Candidate retrieval, rank fusion and preview limits."""
 
-    embedding_model: str = "qllama/bge-m3:latest"
+    embedding_model: str = "Xenova/bge-m3-int8"
     dimensions: int = 1024
     retrieval_depth: int = 20
     batch_size: int = 4
@@ -63,4 +63,7 @@ def import_settings(db: sqlite3.Connection) -> ImportSettings:
 
 def search_settings(db: sqlite3.Connection) -> SearchSettings:
     """Read course search defaults from local settings."""
-    return SearchSettings(**_overrides(db, SearchSettings))
+    values = _overrides(db, SearchSettings)
+    if values.get("embedding_model") == "qllama/bge-m3:latest":
+        del values["embedding_model"]
+    return SearchSettings(**values)

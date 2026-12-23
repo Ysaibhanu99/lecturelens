@@ -588,8 +588,8 @@ $("#theme").onchange = event => {
 
 async function readiness(id) {
   const info = await api("/api/status" + (id ? "?course_id=" + id : ""));
-  $("#connection").textContent = info.available ? "On this device" : "Check Ollama in Settings";
-  $("#ollama").textContent = info.ollama;
+  $("#connection").textContent = info.available ? "On this device" : "Set up models in Settings";
+  $("#local_models").textContent = info.embedding_status;
   if (!id || current?.id !== id) return;
   $("#indexed").textContent = info.indexed + " of " + info.passages;
   $("#calibration").textContent = info.calibration;
@@ -597,6 +597,33 @@ async function readiness(id) {
     {maximumFractionDigits: 2}) + " MB";
   $("#rebuild").disabled = !info.available || !info.passages || rebuilding;
 }
+
+let setupTimer = null;
+async function checkSetup() {
+  clearTimeout(setupTimer);
+  const state = await api("/api/setup");
+  $("#setup-status").textContent = state.stage || "";
+  $("#setup-models").disabled = state.status === "running";
+  $("#setup-models").textContent = state.status === "ready" ? "Check local models" : "Download local models";
+  if (state.status === "running") {
+    setupTimer = setTimeout(() => checkSetup().catch(error => {
+      $("#setup-status").textContent = error.message;
+    }), 500);
+  } else if (state.status === "ready" || state.status === "failed") {
+    await readiness(current?.id);
+  }
+}
+
+$("#setup-models").onclick = async () => {
+  $("#setup-models").disabled = true;
+  try {
+    await api("/api/setup", {});
+    await checkSetup();
+  } catch (error) {
+    $("#setup-status").textContent = error.message;
+    $("#setup-models").disabled = false;
+  }
+};
 
 let rebuilding = false;
 $("#rebuild").onclick = async () => {
@@ -623,10 +650,10 @@ $("#settings").onclick = async () => {
   $("#course-status h3").textContent = current?.name || "";
   $("#rebuild").disabled = true;
   if (!rebuilding) $("#recovery").textContent = "";
-  for (const key of ["indexed", "calibration", "storage", "ollama"]) $("#" + key).textContent = "Checking…";
+  for (const key of ["indexed", "calibration", "storage", "local_models"]) $("#" + key).textContent = "Checking…";
   $("#preferences [role=alert]").textContent = "";
   try {
-    const [settings] = await Promise.all([api("/api/settings"), readiness(current?.id)]);
+    const [settings] = await Promise.all([api("/api/settings"), readiness(current?.id), checkSetup()]);
     for (const key of ["whisper_model", "embedding_model", "reranker_model"]) {
       $("#" + key).textContent = settings[key];
     }

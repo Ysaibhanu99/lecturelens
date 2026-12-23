@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.ingest.transcribe import transcribe
+from core.ingest.transcribe import load_model, transcribe
 from core.settings import ImportSettings
 
 
@@ -32,6 +32,14 @@ def test_silent_video_has_no_cache(monkeypatch, tmp_path):
     with pytest.raises(ValueError, match="No speech"):
         transcribe(tmp_path / "silent.mp4", 5, ImportSettings(), print)
     assert not list(tmp_path.iterdir())
+
+
+def test_missing_whisper_model_explains_setup(monkeypatch, tmp_path):
+    monkeypatch.setattr("core.ingest.transcribe.MODELS_DIR", tmp_path / "models")
+    monkeypatch.setattr("faster_whisper.utils.download_model",
+                        lambda *a, **kw: (_ for _ in ()).throw(OSError("offline")))
+    with pytest.raises(ValueError, match="Retry setup"):
+        load_model("base")
 
 
 def test_audio_padding_cannot_extend_a_citation(monkeypatch, tmp_path):

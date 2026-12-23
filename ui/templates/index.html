@@ -143,11 +143,13 @@
     <select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
   </div>
   <dl>
-    <dt>Ollama</dt><dd id="ollama"></dd>
+    <dt>Local models</dt><dd id="local_models"></dd>
     <dt>Transcription</dt><dd id="whisper_model"></dd>
     <dt>Embedding model</dt><dd id="embedding_model"></dd>
     <dt>Reranker</dt><dd id="reranker_model"></dd>
   </dl>
+  <button class="add-action" id="setup-models">Download local models</button>
+  <p id="setup-status" role="status"></p>
   <section id="course-status" hidden>
     <h3></h3>
     <dl>

@@ -58,7 +58,7 @@ def test_roundtrip_both_modes_and_course_isolation(course):
             (0,), (0,), (1,)]
 
 
-def test_keyword_search_does_not_require_ollama(course, monkeypatch):
+def test_keyword_search_does_not_require_embeddings(course, monkeypatch):
     build_index(course, 1)
     def unavailable(*args):
         raise ValueError("offline")

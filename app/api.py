@@ -7,7 +7,7 @@ from pathlib import Path, PureWindowsPath
 import sqlite3
 from subprocess import SubprocessError
 from tempfile import TemporaryDirectory
-from threading import Lock
+from threading import Lock, Thread
 from time import monotonic
 from uuid import uuid4
 
@@ -15,7 +15,7 @@ from flask import Flask, abort, render_template, request, send_file, url_for
 from werkzeug.exceptions import HTTPException
 
 from core.db import repo
-from core.ingest.importer import IndexingError, submit_rebuild, submit_upload
+from core.ingest.importer import IndexingError, prepare_models, submit_rebuild, submit_upload
 from core.ingest.pdf_text import page_image
 from core.ingest.video import FORMATS
 from core.llm import cloud
@@ -117,6 +117,32 @@ def create_app(database: Path = DATABASE) -> Flask:
     jobs = {}
     imports = {}
     lock = Lock()
+    setup = {"status": "idle", "stage": "Local models are not installed yet."}
+
+    def install_models():
+        def stage(message):
+            setup["stage"] = message
+
+        try:
+            prepare_models(database, stage)
+        except (IndexingError, SearchSetupError) as error:
+            setup.update(status="failed", stage=str(error))
+        except (OSError, ValueError, sqlite3.Error, ImportError, RuntimeError) as error:
+            logging.error("Model setup failed (%s)", type(error).__name__)
+            setup.update(status="failed", stage="Check free space, local files and connection, then retry.")
+        else:
+            setup.update(status="ready", stage="Local models ready.")
+
+    @app.route("/api/setup", methods=["GET", "POST"])
+    def model_setup():
+        with lock:
+            if request.method == "POST":
+                _body()
+                if setup["status"] != "running":
+                    require_idle()
+                    setup.update(status="running", stage="Checking local models…")
+                    Thread(target=install_models, daemon=True, name="model-setup").start()
+            return dict(setup)
 
     @app.before_request
     def check_origin():
@@ -187,12 +213,12 @@ def create_app(database: Path = DATABASE) -> Flask:
                 _require_course(db, course_id)
             try:
                 digest = embed.model_digest(search_settings(db))
-                ollama = "Connected"
+                status = "Ready on this device"
             except SearchSetupError as error:
-                digest, ollama = None, str(error)
-            except ValueError:
-                digest, ollama = None, "Local embedding model unavailable"
-            info = {"ollama": ollama, "available": digest is not None}
+                digest, status = None, str(error)
+            except (ValueError, OSError):
+                digest, status = None, "Local embedding model unavailable"
+            info = {"embedding_status": status, "available": digest is not None}
             if course_id:
                 info.update(pipeline.index_status(db, course_id, digest))
                 folder = repo.course_folder(db, course_id)
@@ -229,6 +255,8 @@ def create_app(database: Path = DATABASE) -> Flask:
         return {"course_id": course_id, "name": name.strip()}, 201
 
     def require_idle():
+        if setup["status"] == "running":
+            abort(409, "Wait for local model setup to finish.")
         if any(not job.done() for job, _ in imports.values()):
             abort(429, "Please wait for course preparation to finish.")
 

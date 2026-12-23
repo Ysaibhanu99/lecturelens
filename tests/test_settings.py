@@ -28,6 +28,8 @@ def test_retrieval_settings(tmp_path):
         settings = search_settings(db)
         assert settings.retrieval_depth == 20
         assert (settings.rrf_k, settings.rerank_depth, settings.top_k) == (60, 20, 5)
+        db.execute("INSERT INTO settings VALUES ('embedding_model', 'qllama/bge-m3:latest')")
+        assert search_settings(db).embedding_model == "Xenova/bge-m3-int8"
         db.execute("INSERT INTO settings VALUES ('retrieval_depth', '3')")
         assert search_settings(db).retrieval_depth == 3
         db.execute("INSERT INTO settings VALUES ('batch_size', '0')")

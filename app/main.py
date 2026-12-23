@@ -17,6 +17,7 @@ def main() -> None:
     commands.add_parser("create").add_argument("name")
     commands.add_parser("list")
     commands.add_parser("serve")
+    commands.add_parser("setup")
     for command in ("rename", "delete", "import", "status", "index", "search"):
         sub = commands.add_parser(command)
         sub.add_argument("course_id", type=int)
@@ -32,6 +33,13 @@ def main() -> None:
     for folder in (COURSES_DIR, MODELS_DIR):
         folder.mkdir(parents=True, exist_ok=True)
     try:
+        if args.command == "setup":
+            from core.ingest.importer import prepare_models
+
+            repo.connect(DATABASE).close()
+            prepare_models(DATABASE, print)
+            print("Local models ready.")
+            return
         if args.command == "serve":
             from app.api import create_app
 
@@ -89,7 +97,7 @@ def main() -> None:
                                 f"{_time(passage.start_sec)} - {_time(passage.end_sec)}")
                     print(f"\n{rank}. [C{passage.chunk_id}] {passage.file_name} | {location} | {score:.4f}")
                     print(passage.text)
-    except (OSError, ValueError, sqlite3.Error, ImportError) as error:
+    except (OSError, ValueError, sqlite3.Error, ImportError, RuntimeError) as error:
         parser.exit(1, f"{error}\n")
 
 
