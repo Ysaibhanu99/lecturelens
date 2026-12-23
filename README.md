@@ -14,7 +14,7 @@ The [Page Turn logo kit](docs/LectureLens-Page-Turn.zip) includes the vector art
 
 On a configured Windows machine, **double-click [LectureLens.pyw](LectureLens.pyw)**. The launcher uses the project's virtual environment and Microsoft Edge WebView2. It opens one desktop window and starts the local service, or reuses a running LectureLens development server. Closing the window stops only the server started by that window. If Windows has no Python file association, run `.\.venv\Scripts\python.exe -m app.desktop` from the project folder.
 
-On first run, open **Settings** and select **Download local models**, or run `.\.venv\Scripts\python.exe -m app.main setup`. Setup downloads and verifies BGE-M3, MiniLM and Whisper Base into `data/models`, then rebuilds course indexes that need it. Internet access is needed only for this download.
+The workspace automatically verifies local files on startup and downloads missing models on first run (about 825 MB for a fresh installation). Use **Retry setup** after an interruption. The CLI equivalent is `.\.venv\Scripts\python.exe -m app.main setup`. Setup downloads and verifies BGE-M3, MiniLM and Whisper Base into `data/models`, then rebuilds course indexes that need it. Once the files are cached, search and transcription run offline. Optional Gemini answers still require a connection.
 
 **Settings → Appearance** follows Windows by default. Choose Light or Dark to override it. The desktop profile remembers the theme and last selected course across launches. Browser preferences are separate.
 
@@ -130,7 +130,7 @@ The separate modes show up to 20 candidates each. Each result includes a rank, c
 
 ### Rerank and decline weak matches
 
-On first run, open **Settings** and select **Download local models**, or run `.\.venv\Scripts\python.exe -m app.main setup`. Setup downloads and verifies BGE-M3, MiniLM and Whisper Base into `data/models`, then rebuilds course indexes that need it. Internet access is needed only for this download.
+The workspace automatically verifies local files on startup and downloads missing models on first run (about 825 MB for a fresh installation). Use **Retry setup** after an interruption. The CLI equivalent is `.\.venv\Scripts\python.exe -m app.main setup`. Setup downloads and verifies BGE-M3, MiniLM and Whisper Base into `data/models`, then rebuilds course indexes that need it. Once the files are cached, search and transcription run offline. Optional Gemini answers still require a connection.
 
 Workspace uploads automatically estimate a course cutoff with `auto_terms_v1`. The app samples up to eight distinct terms from passages spread across the course. It pairs these lookups with up to five questions whose main topic word is absent from the entire course, preferring questions that share other words with the material. The same hybrid search, reranker and threshold sweep as the CLI run locally. No probe text or results enter student history. If too few terms are available or the sweep cannot distinguish the two groups, the course stays in preview.
 
@@ -195,7 +195,7 @@ Then run the two commands under **Start here**. The pinned environment includes 
 
 Run `.\start.bat` from PowerShell or double-click it. It opens Command Prompt in this folder, activates the virtual environment and loads the three Hugging Face download settings from `.env`. It copies [.env.example](.env.example) when the local file is missing. Use plain, unquoted `KEY=value` lines. Direct Python commands inherit the current shell's environment and do not load this file.
 
-On first run, open **Settings** and select **Download local models**, or run `.\.venv\Scripts\python.exe -m app.main setup`. Setup downloads and verifies BGE-M3, MiniLM and Whisper Base into `data/models`, then rebuilds course indexes that need it. Internet access is needed only for this download.
+The workspace automatically verifies local files on startup and downloads missing models on first run (about 825 MB for a fresh installation). Use **Retry setup** after an interruption. The CLI equivalent is `.\.venv\Scripts\python.exe -m app.main setup`. Setup downloads and verifies BGE-M3, MiniLM and Whisper Base into `data/models`, then rebuilds course indexes that need it. Once the files are cached, search and transcription run offline. Optional Gemini answers still require a connection.
 
 The defaults in [core/settings.py](core/settings.py) control model size, time windows, overlap and PDF length limits. Phase 1 does not use embeddings, a reranker or an API key.
 

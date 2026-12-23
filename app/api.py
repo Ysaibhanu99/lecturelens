@@ -137,8 +137,9 @@ def create_app(database: Path = DATABASE) -> Flask:
     def model_setup():
         with lock:
             if request.method == "POST":
-                _body()
-                if setup["status"] != "running":
+                data = _body()
+                if setup["status"] != "running" and not (
+                        setup["status"] == "ready" and data.get("automatic") is True):
                     require_idle()
                     setup.update(status="running", stage="Checking local models…")
                     Thread(target=install_models, daemon=True, name="model-setup").start()

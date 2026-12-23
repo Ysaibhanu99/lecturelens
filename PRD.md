@@ -100,7 +100,7 @@ The targets are starting points chosen before any measurement. Revise them after
 
 ### 6.3 Search
 
-The Day 6 CLI keeps keyword, semantic and hybrid previews alongside reranked search. Hybrid search combines BM25L and FAISS results by rank. Semantic retrieval uses the installed Ollama BGE-M3 model on loopback. Reranked mode scores the fused candidates with cached MiniLM weights on CPU, applies the course's calibrated threshold and records the decision and displayed results locally. Preview and evaluation runs are excluded from student search history.
+The Day 6 CLI keeps keyword, semantic and hybrid previews alongside reranked search. Hybrid search combines BM25L and FAISS results by rank. Semantic retrieval uses local BGE-M3 INT8 with ONNX Runtime. Reranked mode scores the fused candidates with cached MiniLM weights on CPU, applies the course's calibrated threshold and records the decision and displayed results locally. Preview and evaluation runs are excluded from student search history.
 
 | ID | Requirement | Priority | Acceptance check |
 |---|---|---|---|
@@ -285,7 +285,7 @@ The current `eval/questions_v1.csv` contains AI-drafted development probes. Thei
 | GET /api/media/{source_id} | Stream the video or PDF with range support |
 | GET /api/media/{source_id}/pages/{number} | Render a single PDF page for the reader |
 | GET /api/health | Identify the local LectureLens server |
-| GET /api/status?course_id={id} | Check Ollama and course search readiness |
+| GET /api/status?course_id={id} | Check embedded BGE-M3 and course search readiness |
 | GET /api/settings | Read local model settings |
 
 The [local workspace](README.md#local-api) runs in a browser or a Windows WebView2 window. The desktop launcher reuses a running LectureLens server or starts its own on 127.0.0.1. Appearance defaults to System and the workspace remembers Light or Dark overrides and the last selected course locally. The sidebar and compact header pair the Page Turn symbol with the LectureLens name. Browser and Windows window icons use the same locally bundled symbol.

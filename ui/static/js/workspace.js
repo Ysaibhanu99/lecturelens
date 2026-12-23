@@ -599,31 +599,38 @@ async function readiness(id) {
 }
 
 let setupTimer = null;
+function showSetup(message, failed = false) {
+  $("#model-progress").hidden = !message;
+  $("#model-progress span").textContent = message;
+  $("#retry-setup").hidden = !failed;
+  $("#setup-models").disabled = !!message && !failed;
+  $("#setup-status").textContent = message || "Local models ready.";
+}
+
 async function checkSetup() {
   clearTimeout(setupTimer);
   const state = await api("/api/setup");
-  $("#setup-status").textContent = state.stage || "";
-  $("#setup-models").disabled = state.status === "running";
+  showSetup(state.status === "ready" ? "" : state.stage, state.status === "failed");
   $("#setup-models").textContent = state.status === "ready" ? "Check local models" : "Download local models";
   if (state.status === "running") {
     setupTimer = setTimeout(() => checkSetup().catch(error => {
-      $("#setup-status").textContent = error.message;
+      showSetup(error.message, true);
     }), 500);
   } else if (state.status === "ready" || state.status === "failed") {
     await readiness(current?.id);
   }
 }
 
-$("#setup-models").onclick = async () => {
-  $("#setup-models").disabled = true;
+async function startSetup(automatic = false) {
+  showSetup("Checking local models…");
   try {
-    await api("/api/setup", {});
+    await api("/api/setup", {automatic});
     await checkSetup();
   } catch (error) {
-    $("#setup-status").textContent = error.message;
-    $("#setup-models").disabled = false;
+    showSetup(error.message, true);
   }
-};
+}
+$("#retry-setup").onclick = $("#setup-models").onclick = () => startSetup();
 
 let rebuilding = false;
 $("#rebuild").onclick = async () => {
@@ -687,4 +694,4 @@ async function init() {
   }
 }
 init();
-readiness().catch(() => { $("#connection").textContent = "Check local server"; });
+startSetup(true);

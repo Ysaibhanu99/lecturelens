@@ -17,7 +17,7 @@ Never break these. If a task seems to require breaking one, stop and explain.
 1. **Not-found comes first.** The decision to say "not covered" is made from the reranker score before any text is generated. Skip answer generation for not-found results and uncalibrated previews.
 2. **Citations come from the database.** A citation (source, time range or page) is always read from chunk metadata. A language model never writes, edits or guesses a citation.
 3. **Nothing invented.** Every source is a stored chunk. Ground each generated answer in those sources. Never add placeholder or sample results to the real code path.
-4. **Offline by default.** The search preview may contact local Ollama only at `127.0.0.1:11434` with an installed local embedding model. External calls are limited to first-run model downloads and explicitly consented cloud mode. No telemetry, analytics or update checks.
+4. **Offline by default.** BGE-M3 inference runs directly on the CPU with ONNX Runtime. External calls are limited to first-run model downloads and explicitly consented cloud mode. No telemetry, analytics or update checks.
 5. **No secrets in the repo.** API keys never go in code, config files in the repo, logs, the database, or test fixtures.
 6. **A chunk has exactly one kind of location:** a time range (`start_sec`, `end_sec`) or a `page_no`. Never both, never neither.
 7. **Originals are untouched.** Never modify or delete a user's video or PDF except when the user explicitly deletes that source or course.
@@ -31,7 +31,7 @@ Never break these. If a task seems to require breaking one, stop and explain.
 - Backend: Flask. Database: SQLite (`sqlite3`, foreign keys ON).
 - Speech to text: `faster-whisper` (CPU, int8). Audio decoding uses the `av` package, which is pinned to 16.x. Do not upgrade it.
 - PDF text: PyMuPDF (`import pymupdf`).
-- Embeddings use local Ollama BGE-M3. MiniLM reranking uses cached `fastembed` weights on CPU (ONNX). Standalone embeddings remain planned. Vector index: `faiss-cpu`. Keyword search: BM25L from `rank_bm25`.
+- Embeddings use pinned BGE-M3 INT8 ONNX with CLS pooling and unit normalization. MiniLM reranking uses cached `fastembed` weights on CPU (ONNX). Rerank in batches of four. Vector index: `faiss-cpu`. Keyword search: BM25L from `rank_bm25`.
 - Frontend: plain HTML, CSS and JavaScript. No React, Vue, npm build step or CSS framework unless the owner asks.
 - Desktop: `pywebview`. Packaging: PyInstaller, then Inno Setup.
 - Do NOT add PyTorch, sentence-transformers, LangChain, LlamaIndex, Chroma or any vector database. Installer size and simplicity matter.

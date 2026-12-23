@@ -464,6 +464,7 @@ def test_model_setup_runs_in_background_and_blocks_changes(client, course, monke
     while client.get("/api/setup").json["status"] == "running" and time.monotonic() < deadline:
         time.sleep(0.01)
     assert client.get("/api/setup").json == {"status": "ready", "stage": "Local models ready."}
+    assert client.post("/api/setup", json={"automatic": True}).json["status"] == "ready"
     assert stages == ["test.db"]
 
 

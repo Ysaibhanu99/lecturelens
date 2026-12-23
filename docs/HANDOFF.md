@@ -9,6 +9,6 @@ Verified state:
 - `app/api.py` adds `GET/POST /api/setup`; `app/main.py` adds `setup`; Settings UI shows model status and a download button.
 - README updated for setup.
 
-Checks: `.venv/Scripts/python.exe -m pytest -q` passed 117 tests. Live `embed.embed` on the local BGE-M3 model returned two normalized 1024-d vectors. UI setup flow not checked in a browser.
+Checks: `.venv/Scripts/python.exe -m pytest -q` passed 117 tests. Live `embed.embed` on the local BGE-M3 model returned two normalized 1024-d vectors. The workspace now starts setup automatically.
 
-Next: run a fresh setup against live downloads and re-index a real course.
+The clean model download and resume check passed. Three local indexes were rebuilt and recalibrated from saved passages.
