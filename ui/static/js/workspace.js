@@ -3,13 +3,7 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const megabytes = bytes => (bytes / 1048576).toLocaleString(undefined, {maximumFractionDigits: 2}) + " MB";
 function setProgress(bar, fraction) {
   bar.hidden = fraction == null;
-  if (fraction != null) bar.value = Math.round(100 * fraction);
-}
-function stageFraction(text) {
-  const match = /(\d+)%|(\d+) of (\d+)/.exec(text || "");
-  if (!match) return null;
-  const [done, total] = match[1] ? [Number(match[1]), 100] : [Number(match[2]), Number(match[3])];
-  return total ? Math.min(1, done / total) : null;
+  if (fraction != null) bar.value = Math.round(100 * Math.min(1, Math.max(0, fraction)));
 }
 const question = $("#question");
 const viewer = $("#viewer");
@@ -20,6 +14,9 @@ const picker = $("#picker");
 let current = null;
 let searching = false;
 let uploading = false;
+let rebuilding = false;
+let setupTimer = null;
+let readyBannerShown = false;
 
 async function api(url, body, method = "POST") {
   const options = {};
@@ -35,9 +32,19 @@ async function api(url, body, method = "POST") {
   return data;
 }
 
+function openDialog(dialog) {
+  const opener = document.activeElement;
+  dialog.addEventListener("close", () => {
+    const visible = opener && opener.isConnected && !opener.closest("[hidden]") && opener.getClientRects().length;
+    (visible ? opener : $("#home")).focus?.();
+  }, {once: true});
+  dialog.showModal();
+}
+
 function status(message = "", error = false) {
   $("#status").textContent = message;
   $("#status").classList.toggle("error", error);
+  $("#ai-settings").hidden = !/(GEMINI_API_KEY|Gemini key)/i.test(message);
 }
 
 function reset(title, meta = "") {
@@ -92,8 +99,68 @@ function addCourse({course_id, name}) {
   button.dataset.id = course_id;
 }
 
+function taskMessage(root, message, failed = false) {
+  const target = $("#" + root + "-message");
+  if (target.textContent !== message) target.textContent = message;
+  target.classList.toggle("error", failed);
+}
+
+function finishTask(root) {
+  $("#" + root + "-stages").hidden = true;
+  setProgress($("#" + root + "-stage"), null);
+  $("#" + root + "-overall-row").hidden = true;
+}
+
+function renderTask(root, job) {
+  taskMessage(root, job.stage || "");
+  const list = $("#" + root + "-stages");
+  list.replaceChildren();
+  for (const step of job.steps || []) {
+    const item = document.createElement("li");
+    item.className = step.status;
+    const measured = step.status === "active" && step.total;
+    item.textContent = step.label + " · " + (step.status === "done" ? "Done" :
+      step.status === "active" ? "In progress" + (measured ? " " + Math.round(100 * step.completed / step.total) + "%" : "") : "Waiting");
+    list.append(item);
+  }
+  list.hidden = !list.children.length;
+  setProgress($("#" + root + "-stage"), job.completed != null && job.total ? job.completed / job.total : null);
+  $("#" + root + "-overall-row").hidden = !job.steps?.length;
+  setProgress($("#" + root + "-overall"), job.steps?.length ? job.overall : null);
+}
+
+function showTask(id) {
+  const panel = $("#task");
+  panel.hidden = false;
+  panel.dataset.course = String(id);
+}
+
+function calibrationHelp(value) {
+  return {
+    "Automatic": "Full search is ready. LectureLens calibrated this course automatically.",
+    "Labelled": "Full search is ready. This course uses a labelled calibration.",
+    "Preview only": "Preview mode: passages show without a found or not-found decision. Repair search to run full search.",
+    "Rebuild needed": "The saved index is missing or out of date. Repair search to rebuild it.",
+    "No material": "Add material to index and calibrate this course.",
+    "Reranker unavailable": "The reranker files are missing. Retry setup in Search and Processing, then repair search."
+  }[value] || "";
+}
+
+function renderStorage() {
+  const storage = current?.storage;
+  const value = key => storage ? megabytes(storage[key]) : "—";
+  $("#storage-video").textContent = value("video_bytes");
+  $("#storage-pdf").textContent = value("pdf_bytes");
+  $("#storage-transcript").textContent = value("transcript_bytes");
+  $("#storage-index").textContent = value("index_bytes");
+  const unused = storage?.unused_files || 0;
+  $("#storage-unused").textContent = storage ?
+    (unused ? megabytes(storage.unused_bytes) + " (" + plural(unused, "file") + ")" : "None") : "—";
+  $("#cleanup").hidden = $("#cleanup").disabled = !unused;
+}
+
 async function selectCourse(id) {
-  const course = current = {id, sources: [], questions: []};
+  const course = current = {id, sources: [], questions: [], storage: null};
   $("#manage").hidden = !id;
   if (id) localStorage.setItem("lastCourse", id);
   else localStorage.removeItem("lastCourse");
@@ -102,6 +169,7 @@ async function selectCourse(id) {
   course.name = picker.selectedOptions[0]?.text || "My courses";
   $("#home").textContent = course.name;
   $("#summary").textContent = "";
+  if ($("#task").dataset.course !== String(id)) $("#task").hidden = true;
   for (const button of document.querySelectorAll("#courses button")) {
     const active = Number(button.dataset.id) === id;
     button.classList.toggle("current", active);
@@ -112,7 +180,10 @@ async function selectCourse(id) {
   question.disabled = true;
   updateSearch();
   historyList([]);
-  if (!id) return showLibrary();
+  if (!id) {
+    readiness().catch(() => {});
+    return showLibrary();
+  }
   reset("Loading course…");
   try {
     const [materials, recent] = await Promise.all([
@@ -120,6 +191,7 @@ async function selectCourse(id) {
     ]);
     if (current !== course) return;
     course.sources = materials.sources;
+    course.storage = materials.storage;
     course.questions = recent.questions;
     historyList(course.questions);
     const videos = course.sources.filter(s => s.type === "video");
@@ -132,7 +204,9 @@ async function selectCourse(id) {
     ].filter(Boolean).join(" · ");
     question.disabled = !course.sources.some(s => s.status === "ready");
     updateSearch();
+    renderStorage();
     showLibrary();
+    readiness(id).catch(() => {});
   } catch (error) {
     if (current === course) {
       reset("Course unavailable");
@@ -157,10 +231,13 @@ function locationText(hit) {
 
 function sourceStatus(source) {
   if (source.status === "processing") return "Processing · " + Math.round(source.progress * 100) + "%";
-  if (source.status === "failed") return (source.error_message || "Import failed") + " Remove it and add it again.";
+  if (source.status === "failed") {
+    return (source.error_message || "Import failed.") + " Retry the import, or remove the file and add it again.";
+  }
   if (source.status !== "ready") return "Waiting to import";
-  return source.duration_sec ? "Video · " + time(source.duration_sec) :
+  const detail = source.duration_sec ? "Video · " + time(source.duration_sec) :
     source.page_count ? "PDF · " + plural(source.page_count, "page") : "PDF";
+  return source.size_bytes ? detail + " · " + megabytes(source.size_bytes) : detail;
 }
 
 function removeButton(source) {
@@ -172,17 +249,51 @@ function removeButton(source) {
   return button;
 }
 
+function retryButton(source) {
+  const button = document.createElement("button");
+  button.textContent = "Retry";
+  button.setAttribute("aria-label", "Retry import of " + source.file_name);
+  button.onclick = () => retryImport(source);
+  return button;
+}
+
+async function retryImport(source) {
+  const course = current;
+  showTask(course.id);
+  taskMessage("task", "Retrying " + source.file_name + "…");
+  finishTask("task");
+  try {
+    const job = await api("/api/courses/" + course.id + "/sources/" + source.source_id + "/retry", {});
+    const result = await waitForImport(job, job => {
+      if (job.stage && course === current) renderTask("task", job);
+    });
+    taskMessage("task", result.duplicate ?
+      "“" + source.file_name + "” is already in this course." :
+      result.calibrated ? "Course ready. Ask a question below." :
+        "File saved. Course ready for search preview. Open Settings → Storage → Repair search index and calibration to run full search.");
+    finishTask("task");
+  } catch (error) {
+    taskMessage("task", error.message, true);
+    finishTask("task");
+  } finally {
+    if (current?.id === course.id) await selectCourse(course.id);
+  }
+}
+
 function showLibrary() {
   reset(current.id ? "Course materials" : "Welcome to LectureLens");
   $("#library").hidden = false;
   $("#welcome").hidden = $("#welcome-settings").hidden = !!current.id;
+  $("#empty").hidden = !current.id || current.sources.length > 0;
   $("#materials").replaceChildren();
   $("#start").hidden = current.sources.length > 0;
   if (!current.sources.length) {
-    status(current.id ? "Add a lecture or text PDF to this course." :
-      "Create a course to start searching.");
+    if (!current.id) status("Create a course to start searching.");
     $("#start").textContent = current.id ? "Add material" : "Create a course";
     return;
+  }
+  if (!current.sources.some(s => s.status === "ready")) {
+    status("No material is ready yet. Retry the failed import or add another file.");
   }
   const featured = current.sources.find(s => s.duration_sec && s.status === "ready");
   if (featured) {
@@ -216,6 +327,7 @@ function showLibrary() {
       open.onclick = () => openMedia(source);
       actions.append(open);
     }
+    if (source.status === "failed") actions.append(retryButton(source));
     actions.append(removeButton(source));
     $("#materials").append(row);
   }
@@ -232,7 +344,7 @@ function openMedia(item, hits = []) {
   $("#pdf").hidden = link.hidden = !pdf;
   player.pause();
   player.hidden = pdf;
-  if (!viewer.open) viewer.showModal();
+  if (!viewer.open) openDialog(viewer);
   const position = hits.indexOf(item);
   $("#matches").hidden = hits.length < 2;
   $("#matches span").textContent = "Match " + (position + 1) + " of " + hits.length;
@@ -446,6 +558,7 @@ $("#search").onsubmit = async event => {
     if (!isPreview) {
       course.questions = [text, ...course.questions.filter(q => q !== text)].slice(0, 8);
       historyList(course.questions);
+      if (course === current) readiness(course.id).catch(() => {});
     }
     if (question.value.trim() === text) question.value = "";
   } catch (error) {
@@ -460,7 +573,7 @@ $("#new").onclick = () => {
   drawer.close();
   $("#create-form").reset();
   $("#create [role=alert]").textContent = "";
-  $("#create").showModal();
+  openDialog($("#create"));
 };
 $("#create-form").onsubmit = async event => {
   event.preventDefault();
@@ -482,7 +595,7 @@ $("#create-form").onsubmit = async event => {
 $("#manage").onclick = () => {
   $("#rename").value = current.name;
   $("#manage-course [role=alert]").textContent = "";
-  $("#manage-course").showModal();
+  openDialog($("#manage-course"));
 };
 $("#rename-form").onsubmit = async event => {
   event.preventDefault();
@@ -503,32 +616,47 @@ $("#rename-form").onsubmit = async event => {
 
 async function waitForImport(job, update) {
   while (job.job_id) {
-    if (job.stage) update(job.stage, job.progress);
+    update(job);
     await pause(500);
     job = await api("/api/imports/" + job.job_id);
   }
   return job;
 }
 
+function confirmAction(title, text, label, action) {
+  const submit = $("#remove");
+  $("#confirm-title").textContent = title;
+  $("#consequence").textContent = text;
+  $("#confirm [role=alert]").textContent = "";
+  submit.textContent = label;
+  submit.onclick = async () => {
+    if (submit.disabled) return;
+    submit.disabled = true;
+    $("#confirm [role=alert]").textContent = "";
+    try {
+      await action();
+    } catch (error) {
+      $("#confirm [role=alert]").textContent = error.message;
+    } finally {
+      submit.disabled = false;
+    }
+  };
+  openDialog($("#confirm"));
+}
+
 function confirmRemoval(source) {
   const course = current;
-  const dialog = $("#confirm");
-  const submit = $("#remove");
   $("#manage-course").close();
-  $("#confirm-title").textContent = source ? "Remove material?" : "Delete course?";
-  $("#consequence").textContent = (source ?
+  const text = (source ?
     "Remove “" + source.file_name + "” from " + course.name + " and rebuild search?" :
     "Delete “" + course.name + "”, including its materials, index and search history?") +
     " Original files outside LectureLens will stay on this computer. This cannot be undone.";
-  $("#confirm [role=alert]").textContent = "";
-  submit.textContent = source ? "Remove material" : "Delete course";
-  submit.onclick = async () => {
-    if (submit.disabled || course !== current) return;
-    submit.disabled = true;
-    const url = "/api/courses/" + course.id + (source ? "/sources/" + source.source_id : "");
-    try {
+  confirmAction(source ? "Remove material?" : "Delete course?", text,
+    source ? "Remove material" : "Delete course", async () => {
+      if (course !== current) return;
+      const url = "/api/courses/" + course.id + (source ? "/sources/" + source.source_id : "");
       const job = await api(url, {confirmed: true}, "DELETE");
-      dialog.close();
+      $("#confirm").close();
       if (!source) {
         location.reload();
         return;
@@ -537,29 +665,44 @@ function confirmRemoval(source) {
       const updated = current;
       const report = message => { if (updated === current) status(message); };
       report("Material removed. Updating search…");
-      const result = await waitForImport(job, report);
-      report(result.empty ? "Material removed." : result.calibrated ? "Course ready. Ask a question below." :
-        "Search preview is available. Open Settings → Storage to repair search.");
-    } catch (error) {
-      if (dialog.open) $("#confirm [role=alert]").textContent = error.message;
-      else if (current.id === course.id) status(error.message, true);
-    } finally {
-      submit.disabled = false;
-    }
-  };
-  dialog.showModal();
+      try {
+        const result = await waitForImport(job, job => { if (job.stage && updated === current) report(job.stage); });
+        report(result.empty ? "Material removed." : result.calibrated ? "Course ready. Ask a question below." :
+          "Search preview is available. Open Settings → Storage to repair search.");
+      } catch (error) {
+        if (current?.id === course.id) status(error.message, true);
+      }
+    });
 }
+
+function confirmCleanup() {
+  if (!current?.id) return;
+  const id = current.id;
+  confirmAction("Remove unused files?",
+    "Remove temporary files and retired folders from " + current.name +
+    " storage? Originals, the search index and incomplete downloads kept for resume stay on this computer.",
+    "Remove files", async () => {
+      await api("/api/courses/" + id + "/cleanup", {confirmed: true});
+      $("#confirm").close();
+      if (current?.id === id) {
+        await selectCourse(id);
+        renderSetup(await api("/api/setup"));
+      }
+    });
+}
+
 $("#keep").onclick = () => $("#confirm").close();
 $("#delete-course").onclick = () => confirmRemoval();
+$("#cleanup").onclick = confirmCleanup;
 
 function showUpload() {
   if (!uploading) {
     $("#upload-form").reset();
-    $("#progress").textContent = "";
-    setProgress($("#import-progress"), null);
+    taskMessage("upload", "");
+    finishTask("upload");
     $("#destination").textContent = current.name;
   }
-  $("#upload").showModal();
+  openDialog($("#upload"));
 }
 
 $("#upload-form").onsubmit = async event => {
@@ -569,35 +712,44 @@ $("#upload-form").onsubmit = async event => {
   const file = $("#file").files[0];
   const body = new FormData();
   body.append("file", file);
-  const progress = $("#progress");
   const url = "/api/courses/" + course.id + "/sources";
+  const copying = "Copying " + file.name + "…";
   uploading = true;
   $("#upload-form button").disabled = $("#file").disabled = true;
-  progress.textContent = "Copying " + file.name + "…";
-  const bar = $("#import-progress");
+  taskMessage("upload", copying);
+  finishTask("upload");
+  showTask(course.id);
+  taskMessage("task", copying);
+  finishTask("task");
   try {
-    const job = await waitForImport(await api(url, body), (message, fraction) => {
-      progress.textContent = message;
-      setProgress(bar, fraction);
-      if (course === current && !$("#upload").open) status(message);
+    const job = await waitForImport(await api(url, body), job => {
+      if (!job.stage) return;
+      renderTask("upload", job);
+      if (course === current && $("#task").dataset.course === String(course.id)) renderTask("task", job);
     });
-    setProgress(bar, null);
-    progress.textContent = job.duplicate ?
+    const final = job.duplicate ?
       "“" + file.name + "” is already in this course. No new copy was added." +
         (job.calibrated ? " Search is ready." : " Search preview is available.") :
       job.calibrated ? "Course ready. Ask a question below." :
         "File saved. Course ready for search preview. Open Settings → Storage → Repair search index and calibration to run full search.";
+    taskMessage("upload", final);
+    finishTask("upload");
+    if (course === current && $("#task").dataset.course === String(course.id)) {
+      taskMessage("task", final);
+      finishTask("task");
+    }
     $("#upload-form").reset();
   } catch (error) {
-    setProgress(bar, null);
-    progress.textContent = error.message;
+    taskMessage("upload", error.message, true);
+    finishTask("upload");
+    if (course === current && $("#task").dataset.course === String(course.id)) {
+      taskMessage("task", error.message, true);
+      finishTask("task");
+    }
   } finally {
     uploading = false;
     $("#upload-form button").disabled = $("#file").disabled = false;
-    if (current.id === course.id) {
-      await selectCourse(course.id);
-      status(progress.textContent);
-    }
+    if (current.id === course.id) await selectCourse(course.id);
   }
 };
 
@@ -609,34 +761,88 @@ $("#theme").onchange = event => {
 
 async function readiness(id) {
   const info = await api("/api/status" + (id ? "?course_id=" + id : ""));
-  $("#connection").textContent = info.available ? "On this device" : "Set up models in Settings";
+  const ready = ["Automatic", "Labelled"].includes(info.calibration);
+  $("#connection").textContent = !info.available ? "Set up models" : !id ? "On this device" :
+    !info.passages ? "No material yet" : ready ? "Full search ready" : "Preview only";
   $("#local_models").textContent = info.embedding_status;
-  if (!id || current?.id !== id) return;
+  if (!id || current?.id !== id) {
+    if (!id) {
+      $("#search-warning").hidden = true;
+      $("#repair-quick").disabled = true;
+    }
+    return;
+  }
   $("#indexed").textContent = info.indexed + " of " + info.passages;
   $("#calibration").textContent = info.calibration;
+  $("#calibration-help").textContent = calibrationHelp(info.calibration);
   $("#storage").textContent = megabytes(info.storage_bytes);
-  $("#rebuild").disabled = !info.available || !info.passages || rebuilding;
+  $("#storage-models").textContent = megabytes(info.models_bytes);
+  $("#storage-free").textContent = megabytes(info.free_bytes);
+  const needsRepair = info.passages > 0 && !ready;
+  $("#search-warning").hidden = !needsRepair;
+  if (needsRepair) {
+    $("#search-warning-text").textContent = {
+      "Rebuild needed": "The search index is missing or out of date. Repair search to rebuild it.",
+      "Reranker unavailable": "The reranker files are unavailable. Retry setup, then repair search."
+    }[info.calibration] || "Search preview only. Repair search to run full search.";
+  }
+  $("#repair-quick").disabled = $("#rebuild").disabled = !info.available || !info.passages || rebuilding;
 }
 
-let setupTimer = null;
-function showSetup(message, failed = false, running = false) {
+function showSetup(message, failed = false) {
   $("#model-progress").hidden = !message;
   $("#model-progress span").textContent = message;
-  const fraction = stageFraction(message);
-  setProgress($("#model-progress progress"), fraction);
-  setProgress($("#setup-progress"), fraction);
+  $("#setup-status").textContent = message;
   $("#retry-setup").hidden = !failed;
-  $("#setup-models").disabled = running;
-  $("#setup-status").textContent = message || "Local models ready.";
+  if (failed) $("#setup-models").disabled = false;
+}
+
+function renderSetup(state) {
+  for (const [name, id] of [["BGE-M3", "model-bge"], ["MiniLM", "model-minilm"], ["Whisper Base", "model-whisper"]]) {
+    const item = (state.components || []).find(component => component.name === name);
+    $("#" + id).textContent = !item ? "Unknown" : item.ready ? "Ready" :
+      megabytes(item.downloaded_bytes) + " of " + megabytes(item.total_bytes) + " downloaded · " +
+      megabytes(Math.max(0, item.total_bytes - item.downloaded_bytes)) + " remaining";
+  }
+  const remaining = Math.max(0, (state.total_bytes || 0) - (state.downloaded_bytes || 0));
+  $("#setup-summary").textContent = state.total_bytes ?
+    megabytes(state.downloaded_bytes) + " downloaded of " + megabytes(state.total_bytes) + " · " +
+    megabytes(remaining) + " remaining · " + megabytes(state.free_bytes) + " free" : "";
+  const fraction = state.status === "running" && state.total_bytes ?
+    state.downloaded_bytes / state.total_bytes : null;
+  setProgress($("#setup-progress"), fraction);
+  setProgress($("#banner-progress"), fraction);
+  const lowSpace = state.enough_space === false;
+  $("#open-storage-warning").hidden = !lowSpace;
+  const parts = state.partial_files || [];
+  $("#model-partials").hidden = !parts.length;
+  $("#model-partials").textContent = parts.length ?
+    "Incomplete downloads kept for resume: " + parts.map(part => part.name + " (" + megabytes(part.bytes) + ")").join(", ") + "." : "";
+  $("#setup-models").textContent = {ready: "Check local models",
+    failed: parts.length ? "Resume download" : "Retry setup", running: "Downloading…"}[state.status] ||
+    (parts.length ? "Resume download" : "Download local models");
+  $("#setup-models").disabled = state.status === "running";
+  $("#retry-setup").hidden = state.status !== "failed";
+  $("#retry-setup").textContent = parts.length ? "Resume setup" : "Retry setup";
 }
 
 async function checkSetup() {
   clearTimeout(setupTimer);
   const state = await api("/api/setup");
   const running = state.status === "running";
-  showSetup(state.status === "ready" ? "" : state.stage, state.status === "failed", running);
-  $("#setup-models").textContent = {ready: "Check local models", failed: "Retry setup",
-    running: "Downloading…"}[state.status] || "Download local models";
+  if (state.status === "ready" && !readyBannerShown) {
+    readyBannerShown = true;
+    showSetup("Local search is ready. Gemini answers are optional.");
+  } else {
+    showSetup(state.status === "ready" ? "" : state.stage, state.status === "failed");
+  }
+  renderSetup(state);
+  const lowSpace = state.enough_space === false;
+  $("#setup-status").textContent = lowSpace ?
+    "Not enough disk space for local models. Open Storage to check disk space." :
+    state.status === "ready" ? "Local models ready." : state.stage;
+  $("#continue-workspace").hidden = state.status !== "ready";
+  $("#banner-storage").hidden = !lowSpace;
   if (running) {
     setupTimer = setTimeout(() => checkSetup().catch(error => {
       showSetup(error.message, true);
@@ -644,10 +850,12 @@ async function checkSetup() {
   } else if (state.status === "ready" || state.status === "failed") {
     await readiness(current?.id);
   }
+  return state;
 }
 
 async function startSetup(automatic = false) {
-  showSetup("Checking local models…", false, true);
+  showSetup("Checking local models…");
+  $("#setup-models").disabled = true;
   try {
     await api("/api/setup", {automatic});
     await checkSetup();
@@ -656,52 +864,99 @@ async function startSetup(automatic = false) {
   }
 }
 $("#retry-setup").onclick = $("#setup-models").onclick = () => startSetup();
-
-let rebuilding = false;
-$("#rebuild").onclick = async () => {
-  const id = current.id;
-  const message = $("#recovery");
-  $("#rebuild").disabled = rebuilding = true;
-  message.textContent = "Preparing search…";
-  try {
-    const job = await api("/api/courses/" + id + "/rebuild", {});
-    const result = await waitForImport(job, stage => { message.textContent = stage; });
-    message.textContent = result.calibrated ? "Search is ready." :
-      "Search preview only. Add more material, then repair again.";
-  } catch (error) {
-    message.textContent = error.message;
-  } finally {
-    rebuilding = false;
-    readiness(current.id).catch(error => { message.textContent = error.message; });
-  }
+$("#continue-workspace").onclick = () => {
+  $("#model-progress").hidden = true;
+  $("#continue-workspace").hidden = true;
 };
 
-$("#settings").onclick = async () => {
+async function repairSearch() {
+  if (rebuilding || !current?.id) return;
+  const id = current.id;
+  const message = $("#recovery");
+  rebuilding = true;
+  $("#rebuild").disabled = $("#repair-quick").disabled = true;
+  showTask(id);
+  message.textContent = "Preparing search…";
+  taskMessage("task", "Preparing search…");
+  finishTask("task");
+  try {
+    const job = await api("/api/courses/" + id + "/rebuild", {});
+    const result = await waitForImport(job, job => {
+      if (!job.stage) return;
+      message.textContent = job.stage;
+      if (current?.id === id) renderTask("task", job);
+    });
+    message.textContent = result.calibrated ? "Search is ready." :
+      "Search preview only. Add more material, then repair again.";
+    taskMessage("task", message.textContent);
+    finishTask("task");
+  } catch (error) {
+    message.textContent = error.message;
+    taskMessage("task", error.message, true);
+    finishTask("task");
+  } finally {
+    rebuilding = false;
+    readiness(current?.id).catch(error => { message.textContent = error.message; });
+  }
+}
+$("#rebuild").onclick = $("#repair-quick").onclick = repairSearch;
+
+async function openSettings(focusId = null) {
   drawer.close();
-  $("#preferences").showModal();
+  if (!$("#preferences").open) openDialog($("#preferences"));
   $("#course-status").hidden = !current?.id;
   $("#storage-empty").hidden = !!current?.id;
   $("#course-name").textContent = current?.name || "";
-  $("#rebuild").disabled = true;
-  if (!rebuilding) $("#recovery").textContent = "";
-  for (const key of ["indexed", "calibration", "storage", "local_models", "gemini_status"]) $("#" + key).textContent = "Checking…";
+  if (!rebuilding) {
+    $("#rebuild").disabled = true;
+    $("#recovery").textContent = "";
+  }
+  for (const key of ["indexed", "calibration", "storage", "local_models", "gemini_status",
+    "storage-models", "storage-free"]) {
+    $("#" + key).textContent = "Checking…";
+  }
+  renderStorage();
   $("#preferences [role=alert]").textContent = "";
   try {
     const [settings] = await Promise.all([api("/api/settings"), readiness(current?.id), checkSetup()]);
     $("#gemini_status").textContent = settings.gemini_configured ? "Set in .env or environment." :
-      "Not set. Add GEMINI_API_KEY to the project’s .env file to use Gemini answers.";
-    for (const key of ["whisper_model", "embedding_model", "reranker_model"]) {
-      $("#" + key).textContent = settings[key];
-    }
+      "Not set. Add GEMINI_API_KEY to the project's .env file to use Gemini answers.";
+    const select = $("#whisper_model");
+    select.replaceChildren(...settings.whisper_models.map(value => new Option(value, value)));
+    select.value = settings.whisper_model;
+    $("#embedding_model").textContent = settings.embedding_model + " (read-only)";
+    $("#reranker_model").textContent = settings.reranker_model;
+  } catch (error) {
+    $("#preferences [role=alert]").textContent = error.message;
+  }
+  if (focusId) $("#" + focusId).focus?.();
+}
+$("#settings").onclick = () => openSettings();
+$("#welcome-settings").onclick = () => openSettings();
+$("#ai-settings").onclick = () => openSettings("ai-section");
+$("#banner-storage").onclick = $("#open-storage-warning").onclick = () => openSettings("storage-section");
+
+$("#whisper_model").onchange = async event => {
+  try {
+    const settings = await api("/api/settings", {whisper_model: event.target.value}, "PATCH");
+    $("#preferences [role=alert]").textContent = "";
+    $("#whisper_model").value = settings.whisper_model;
   } catch (error) {
     $("#preferences [role=alert]").textContent = error.message;
   }
 };
-$("#welcome-settings").onclick = () => $("#settings").click();
+
+$("#open-storage").onclick = async () => {
+  try {
+    await api("/api/storage/open", current?.id ? {course_id: current.id} : {});
+  } catch (error) {
+    $("#preferences [role=alert]").textContent = error.message;
+  }
+};
 
 $("#menu").onclick = () => {
   drawer.append($("#sidebar"));
-  drawer.showModal();
+  openDialog(drawer);
 };
 drawer.onclose = () => drawer.before($("#sidebar"));
 for (const close of document.querySelectorAll(".close")) {
@@ -711,6 +966,30 @@ for (const button of document.querySelectorAll(".add")) button.onclick = showUpl
 $("#start").onclick = () => current.id ? showUpload() : $("#new").click();
 picker.onchange = () => selectCourse(Number(picker.value));
 $("#home").onclick = () => selectCourse(current?.id);
+
+document.addEventListener("keydown", event => {
+  const target = event.target;
+  const typing = target && (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName || "") || target.isContentEditable);
+  if (viewer.open && !typing && !$("#pdf").hidden) {
+    if (event.key === "ArrowLeft" && !$("#page-prev").disabled) {
+      event.preventDefault();
+      $("#page-prev").click();
+      return;
+    }
+    if (event.key === "ArrowRight" && !$("#page-next").disabled) {
+      event.preventDefault();
+      $("#page-next").click();
+      return;
+    }
+  }
+  if (document.querySelector("dialog[open]")) return;
+  if ((event.key === "/" && !typing) || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k")) {
+    if (!question.disabled) {
+      event.preventDefault();
+      question.focus();
+    }
+  }
+});
 
 async function init() {
   try {

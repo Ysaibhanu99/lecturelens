@@ -131,6 +131,29 @@ def delete_course(db: sqlite3.Connection, course_id: int, *, confirmed: bool) ->
             shutil.rmtree(retired)
 
 
+def unused_paths(folder: Path) -> list[Path]:
+    """Temporary files and retired folders left by interrupted work."""
+    if not folder.is_dir():
+        return []
+    retired = [p for p in folder.iterdir() if p.is_dir() and p.name.startswith(".del-")]
+    temps = [p for p in folder.rglob("*")
+             if p.is_file() and p.name.endswith((".partial", ".partial.mp4", ".tmp"))
+             and not any(r in p.parents for r in retired)]
+    return sorted(retired + temps)
+
+
+def remove_unused(folder: Path) -> int:
+    """Remove only temporary leftovers; keep originals, indexes and resume parts."""
+    with course_lock(folder):
+        paths = unused_paths(folder)
+        for path in paths:
+            if path.is_dir():
+                shutil.rmtree(path)
+            else:
+                path.unlink(missing_ok=True)
+        return len(paths)
+
+
 def remove_source(db: sqlite3.Connection, course_id: int, source_id: int, *, confirmed: bool) -> None:
     """Retire the managed copy and index together, restoring both on rollback."""
     if not confirmed:

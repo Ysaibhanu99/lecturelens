@@ -8,6 +8,7 @@ DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 DATABASE = DATA_DIR / "lecturelens.db"
 COURSES_DIR = DATA_DIR / "courses"
 MODELS_DIR = DATA_DIR / "models"
+WHISPER_MODELS = ("tiny", "tiny.en", "base", "base.en", "small", "small.en")
 
 
 @dataclass(frozen=True)
@@ -47,7 +48,7 @@ class ImportSettings:
             raise ValueError("Require 0 <= overlap < minimum <= maximum seconds")
         if not (0 < self.min_chars <= self.max_chars):
             raise ValueError("Invalid PDF character limits")
-        if self.whisper_model not in ("tiny", "tiny.en", "base", "base.en", "small", "small.en"):
+        if self.whisper_model not in WHISPER_MODELS:
             raise ValueError("Unsupported Whisper model size")
 
 

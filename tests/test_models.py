@@ -86,5 +86,31 @@ def test_prepare_models_rebuilds_outdated_course_indexes(tmp_path, monkeypatch):
                         lambda db, cid, digest: {"calibration": "Rebuild needed"})
     monkeypatch.setattr(importer, "_prepare_search",
                         lambda db, cid, stage, force: calls.append((cid, force)))
-    importer.prepare_models(database, lambda message: calls.append(message))
+    importer.prepare_models(database, lambda event: calls.append(event))
     assert calls[0] == "install" and calls[-1] == (course_id, True)
+
+
+def test_model_status_reports_partial_downloads(tmp_path, monkeypatch):
+    root = tmp_path / "models"
+    folder = root / "fake"
+    folder.mkdir(parents=True)
+    spec = (4, hashlib.sha256(b"done").hexdigest())
+    (folder / "model.bin").write_bytes(b"done")
+    (folder / "other.bin.part").write_bytes(b"pa")
+    files = {"model.bin": spec, "other.bin": (4, "x" * 64)}
+    monkeypatch.setattr(models, "_groups", lambda root: [("Fake", "repo", "rev", files, folder)])
+    info = models.model_status(root)
+    assert info["components"] == [
+        {"name": "Fake", "ready": False, "downloaded_bytes": 6, "total_bytes": 8}]
+    assert info["partial_files"] == [{"name": "Fake/other.bin.part", "bytes": 2}]
+    assert (info["downloaded_bytes"], info["total_bytes"]) == (6, 8)
+
+
+def test_install_checks_free_space_before_downloading(tmp_path, monkeypatch):
+    folder = tmp_path / "fake"
+    files = {"model.bin": (10, "x" * 64)}
+    monkeypatch.setattr(models, "_groups", lambda root: [("Fake", "repo", "rev", files, folder)])
+    monkeypatch.setattr(models.shutil, "disk_usage", lambda path: SimpleNamespace(free=3))
+    monkeypatch.setattr(models.anyio, "run", lambda *args: pytest.fail("download started"))
+    with pytest.raises(SearchSetupError, match="Not enough disk space"):
+        models.install(lambda event: None, root=tmp_path / "models")

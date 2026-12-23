@@ -26,7 +26,12 @@ class IndexingError(RuntimeError):
     """The original and chunks are safe, but building the index failed."""
 
 
-def prepare_models(database: Path, stage: Callable[[str], None]) -> None:
+def _event(message: str, step: str | None = None, completed: int | None = None,
+           total: int | None = None) -> dict:
+    return {"message": message, "step": step, "completed": completed, "total": total}
+
+
+def prepare_models(database: Path, stage: Callable[[dict], None]) -> None:
     """Install the local models before rebuilding incompatible course indexes."""
     models.install(stage)
     with closing(repo.connect(database)) as db:
@@ -35,7 +40,7 @@ def prepare_models(database: Path, stage: Callable[[str], None]) -> None:
         for course_id, in courses:
             info = pipeline.index_status(db, course_id, digest)
             if info["calibration"] == "Rebuild needed":
-                stage(f"Updating search for course {course_id}…")
+                stage(_event(f"Updating search for course {course_id}…"))
                 _prepare_search(database, course_id, stage, True)
 
 
@@ -44,12 +49,17 @@ def submit_import(database: Path, course_id: int, path: Path) -> Future[tuple[in
     return _worker.submit(_import_file, database, course_id, path)
 
 
-def submit_upload(database: Path, course_id: int, path: Path, stage: Callable[[str], None]) -> Future[dict]:
+def submit_upload(database: Path, course_id: int, path: Path, stage: Callable[[dict], None]) -> Future[dict]:
     """Run the complete workspace upload on the same serial worker as CLI imports."""
     return _worker.submit(_upload, database, course_id, path, stage)
 
 
-def submit_rebuild(database: Path, course_id: int, stage: Callable[[str], None]) -> Future[dict]:
+def submit_retry(database: Path, course_id: int, source_id: int, stage: Callable[[dict], None]) -> Future[dict]:
+    """Retry a failed import from its stored original without a new upload."""
+    return _worker.submit(_retry, database, course_id, source_id, stage)
+
+
+def submit_rebuild(database: Path, course_id: int, stage: Callable[[dict], None]) -> Future[dict]:
     """Rebuild from committed passages, including after a source is removed."""
     return _worker.submit(_prepare_search, database, course_id, stage, True)
 
@@ -73,7 +83,8 @@ def _copy_original(path: Path, stored: Path, digest: str) -> None:
 
 
 def _import_file(database: Path, course_id: int, path: Path,
-                 stage: Callable[[str], None] = lambda _: None) -> tuple[int, bool]:
+                 stage: Callable[[dict], None] = lambda _: None,
+                 name: str | None = None) -> tuple[int, bool]:
     suffix = path.suffix.lower()
     if suffix != ".pdf" and suffix not in FORMATS:
         raise ValueError("Supported formats are PDF, MP4, MOV, MKV, WebM and AVI")
@@ -84,19 +95,39 @@ def _import_file(database: Path, course_id: int, path: Path,
         with repo.course_lock(course):
             settings = import_settings(db)
             digest = _digest(path)
-            source_id, stored = _register(db, course, course_id, path, digest)
+            source_id, stored = _register(db, course, course_id, path, digest, name)
             if stored is not None:
                 _process(db, source_id, path, stored, digest, settings, stage)
         return source_id, stored is None
 
 
-def _upload(database: Path, course_id: int, path: Path, stage: Callable[[str], None]) -> dict:
+def _upload(database: Path, course_id: int, path: Path, stage: Callable[[dict], None]) -> dict:
     source_id, duplicate = _import_file(database, course_id, path, stage)
     result = _prepare_search(database, course_id, stage, False)
     return {"source_id": source_id, "duplicate": duplicate, **result}
 
 
-def _prepare_search(database: Path, course_id: int, stage: Callable[[str], None], force: bool) -> dict:
+def _retry(database: Path, course_id: int, source_id: int, stage: Callable[[dict], None]) -> dict:
+    with closing(repo.connect(database)) as db:
+        course = repo.course_folder(db, course_id)
+        row = db.execute(
+            "SELECT type, file_name, stored_path, status FROM sources WHERE course_id=? AND source_id=?",
+            (course_id, source_id)).fetchone()
+    if not row or row[3] != "failed":
+        raise ValueError("Only failed imports can be retried")
+    kind, name, stored, _ = row
+    path = database.parent / stored
+    suffixes = (".pdf",) if kind == "pdf" else tuple(FORMATS)
+    folder = (course / str(source_id)).resolve()
+    if (path.resolve() != path or path.parent.resolve() != folder
+            or path.suffix.lower() not in suffixes or not path.is_file()):
+        raise ValueError("The saved file is missing. Remove the material and add it again.")
+    source_id, duplicate = _import_file(database, course_id, path, stage, name)
+    result = _prepare_search(database, course_id, stage, False)
+    return {"source_id": source_id, "duplicate": duplicate, **result}
+
+
+def _prepare_search(database: Path, course_id: int, stage: Callable[[dict], None], force: bool) -> dict:
     with closing(repo.connect(database)) as db:
         course = repo.course_folder(db, course_id)
         if force and not repo.passages(db, course_id):
@@ -107,10 +138,12 @@ def _prepare_search(database: Path, course_id: int, stage: Callable[[str], None]
                 (course_id,)).fetchone():
             try:
                 def embedded(done, total):
-                    stage(f"Embedding passages · {done} of {total}" if done < total
-                          else "Saving keyword and vector indexes…")
+                    if done < total:
+                        stage(_event(f"Embedding passages · {done} of {total}", "index", done, total))
+                    else:
+                        stage(_event("Saving keyword and vector indexes…", "index"))
 
-                stage("Preparing the search index…")
+                stage(_event("Preparing the search index…", "index"))
                 pipeline.build_index(db, course_id, embedded)
             except (ValueError, OSError, ImportError, RuntimeError, sqlite3.Error) as error:
                 detail = str(error) if isinstance(error, SearchSetupError) else (
@@ -119,9 +152,10 @@ def _prepare_search(database: Path, course_id: int, stage: Callable[[str], None]
                 raise IndexingError(f"{prefix} Indexing failed. {detail} "
                                     "Open Settings → Storage and choose Repair search index and calibration.") from error
         try:
-            stage("Checking and calibrating search…")
+            stage(_event("Checking and calibrating search…", "calibrate"))
             calibrated = auto_calibrate(db, course_id, lambda done, total:
-                                        stage(f"Calibrating search · {done} of {total} checks complete"))
+                                        stage(_event(f"Calibrating search · {done} of {total} checks complete",
+                                                     "calibrate", done, total)))
         except (ValueError, OSError, ImportError, RuntimeError, sqlite3.Error) as error:
             logging.warning("Calibration unavailable for course %d (%s)", course_id, type(error).__name__)
             calibrated = False
@@ -129,7 +163,7 @@ def _prepare_search(database: Path, course_id: int, stage: Callable[[str], None]
 
 
 def _register(db: sqlite3.Connection, course: Path, course_id: int,
-              path: Path, digest: str) -> tuple[int, Path | None]:
+              path: Path, digest: str, name: str | None = None) -> tuple[int, Path | None]:
     suffix = path.suffix.lower()
     existing = db.execute(
         "SELECT source_id, status, type FROM sources WHERE course_id=? AND sha256=?",
@@ -148,7 +182,7 @@ def _register(db: sqlite3.Connection, course: Path, course_id: int,
                ON CONFLICT(course_id, sha256) DO UPDATE SET status='pending', progress=0,
                type=excluded.type, file_name=excluded.file_name,
                error_message=NULL RETURNING source_id""",
-            (course_id, kind, path.name, digest),
+            (course_id, kind, name or path.name, digest),
         ).fetchone()[0]
         folder = course / str(source_id)
         if folder.resolve() != folder:
@@ -163,7 +197,7 @@ def _register(db: sqlite3.Connection, course: Path, course_id: int,
 
 
 def _process(db: sqlite3.Connection, source_id: int, path: Path, stored: Path,
-             digest: str, settings: ImportSettings, stage: Callable[[str], None]) -> None:
+             digest: str, settings: ImportSettings, stage: Callable[[dict], None]) -> None:
     folder = stored.parent
     percent = -1
 
@@ -182,26 +216,27 @@ def _process(db: sqlite3.Connection, source_id: int, path: Path, stored: Path,
         progress(0.05)
         duration = page_count = None
         if stored.suffix == ".pdf":
-            stage("Extracting PDF text…")
+            stage(_event("Extracting PDF text…", "extract"))
             pages = extract_pages(stored)
             progress(0.5)
             page_count = len(pages)
-            stage("Creating PDF passages…")
+            stage(_event("Creating PDF passages…", "passages"))
             chunks = pdf_chunks(pages, settings)
             progress(0.7)
         else:
             def transcribing(fraction):
-                stage(f"Transcribing lecture · {fraction:.0%}")
+                stage(_event(f"Transcribing lecture · {fraction:.0%}", "transcribe",
+                             round(fraction * 100), 100))
                 progress(0.1 + 0.85 * fraction)
 
-            stage("Preparing video…")
+            stage(_event("Preparing video…", "video"))
             video, duration = prepare_video(stored)
             transcribing(0)
             phrases = transcribe(video, duration, settings, transcribing)
-            stage("Creating timestamped passages…")
+            stage(_event("Creating timestamped passages…", "passages"))
             chunks = video_chunks(phrases, settings)
         progress(0.98)
-        stage(f"Saving {len(chunks)} passages…")
+        stage(_event(f"Saving {len(chunks)} passages…", "save"))
         repo.save_chunks(db, source_id, chunks, duration, page_count)
     except Exception as error:
         # Persist the failure for the status screen and propagate it to the caller.

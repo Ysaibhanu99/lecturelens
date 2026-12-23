@@ -96,18 +96,33 @@ textarea::placeholder { color:var(--quiet) }
 .course { margin-left:8px; border-left:1px solid var(--line); padding-left:16px }
 .send,.close { width:36px; height:36px; display:grid; place-items:center; border-radius:50%; background:var(--ink); color:var(--surface); margin-left:8px }
 .send { background:light-dark(var(--ink),var(--blue)) }
-dialog { padding:24px; width:min(480px,94vw); border:0; border-radius:16px; color:var(--ink) }
+dialog { padding:24px; width:min(480px,94vw); max-height:94dvh; overflow:auto; border:0; border-radius:16px; color:var(--ink) }
 dialog h2 { margin:0; font:24px Georgia,serif }
 dialog form { margin-top:20px }
-dialog input { width:100%; margin-top:8px; padding:8px; border:1px solid #989ba1; border-radius:8px }
+dialog input { width:100%; margin-top:8px; padding:8px; border:1px solid light-dark(#86898f,#7f8ca3); border-radius:8px }
 dialog dt { color:var(--quiet); margin-top:16px }
 dialog dd { margin:0 }
 .close,.send { flex:none }
 #status:not(:empty) { margin:16px 0; color:var(--secondary) }
 #welcome { max-width:64ch; margin-bottom:20px; color:var(--secondary) }
 #welcome p { margin:0 0 10px }
-.welcome-actions { gap:16px }
-#model-progress { margin:16px 0; padding:12px 16px; border:1px solid var(--edge); border-radius:12px; background:var(--paper); display:flex; flex-direction:column; align-items:flex-start; gap:8px }
+.welcome-actions { gap:16px; flex-wrap:wrap }
+#model-progress,#search-warning { margin:16px 0; padding:12px 16px; border:1px solid var(--edge); border-radius:12px; background:var(--paper); display:flex; flex-direction:column; align-items:flex-start; gap:8px }
+#task { margin:16px 0; padding:12px 16px; border:1px solid var(--edge); border-radius:12px; background:var(--paper) }
+#task-message { margin:0 0 8px; color:var(--secondary) }
+#empty { max-width:64ch; margin-bottom:16px; color:var(--secondary) }
+#empty p { margin:0 0 12px }
+.stages { margin:8px 0; padding:0; list-style:none; display:grid; gap:4px; font-size:14px; color:var(--quiet) }
+.stages li.done { color:var(--secondary) }
+.stages li.active { color:var(--ink); font-weight:500 }
+.overall { display:flex; align-items:center; gap:8px; margin-top:8px }
+.overall progress { flex:1; height:6px; accent-color:var(--blue) }
+progress { accent-color:var(--blue) }
+#status-row { gap:12px; flex-wrap:wrap }
+#status-row #ai-settings { margin:8px 0 }
+#preferences select { border:1px solid var(--edge); padding:4px 8px; border-radius:8px; max-width:100% }
+#course-status .storage-actions { flex-wrap:wrap; gap:16px }
+#course-status .storage-actions button { padding:6px 0 }
 #materials .split { padding:20px 0; border-top:1px solid var(--line) }
 #materials .split button { width:auto; color:var(--blue); font-weight:500 }
 #materials .lead { padding:16px 0; border-top:1px solid var(--line) }

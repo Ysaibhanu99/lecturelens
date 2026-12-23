@@ -3,8 +3,9 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import logging
+import os
 from pathlib import Path, PureWindowsPath
-import re
+import shutil
 import sqlite3
 from subprocess import SubprocessError
 from tempfile import TemporaryDirectory
@@ -15,13 +16,23 @@ from uuid import uuid4
 from flask import Flask, abort, render_template, request, send_file, url_for
 from werkzeug.exceptions import HTTPException
 
+from core import models
 from core.db import repo
-from core.ingest.importer import IndexingError, prepare_models, submit_rebuild, submit_upload
+from core.ingest.importer import IndexingError, prepare_models, submit_rebuild, submit_retry, submit_upload
 from core.ingest.pdf_text import page_image
 from core.ingest.video import FORMATS
 from core.llm import cloud
 from core.search import SearchSetupError, embed, gate, pipeline
-from core.settings import DATABASE, import_settings, search_settings
+from core.settings import DATABASE, WHISPER_MODELS, import_settings, search_settings
+
+STEPS = {
+    "video": [("save", "Save file"), ("video", "Prepare video"), ("transcribe", "Transcribe lecture"),
+              ("passages", "Create passages"), ("index", "Build search index"),
+              ("calibrate", "Calibrate search")],
+    "pdf": [("save", "Save file"), ("extract", "Extract PDF text"), ("passages", "Create passages"),
+            ("index", "Build search index"), ("calibrate", "Calibrate search")],
+    "rebuild": [("index", "Build search index"), ("calibrate", "Calibrate search")],
+}
 
 
 def _body() -> dict:
@@ -29,15 +40,6 @@ def _body() -> dict:
     if not isinstance(data, dict):
         abort(400, "Send a JSON object.")
     return data
-
-
-def _stage_progress(message: str) -> float | None:
-    """Read a 0..1 fraction from a stage message that reports a percent or a count."""
-    match = re.search(r"(\d+)%|(\d+) of (\d+)", message)
-    if not match:
-        return None
-    done, total = (int(match[1]), 100) if match[1] else (int(match[2]), int(match[3]))
-    return round(min(done, total) / total, 3) if total else None
 
 
 def _text(value: object) -> bool:
@@ -50,6 +52,42 @@ def _require_course(db: sqlite3.Connection, course_id: int) -> None:
         abort(400, "Use a positive integer course_id.")
     if not db.execute("SELECT 1 FROM courses WHERE course_id=?", (course_id,)).fetchone():
         abort(404, "Unknown course.")
+
+
+def _size(path: Path) -> int:
+    if path.is_dir():
+        return sum(p.stat().st_size for p in path.rglob("*") if p.is_file() and p.resolve() == p)
+    return path.stat().st_size if path.is_file() and path.resolve() == path else 0
+
+
+def _storage(folder: Path, sources: list[dict]) -> tuple[dict[int, int], dict]:
+    """Return per-source sizes and a course storage breakdown."""
+    sizes = {item["source_id"]: _size(folder / str(item["source_id"])) for item in sources}
+    by_type = {"video": 0, "pdf": 0}
+    for item in sources:
+        by_type[item["type"]] += sizes[item["source_id"]]
+    transcripts = index = 0
+    if folder.is_dir():
+        for path in folder.rglob("*"):
+            if path.is_file() and path.resolve() == path:
+                if path.name.startswith("transcript."):
+                    transcripts += path.stat().st_size
+                elif path.name == "search.zip":
+                    index += path.stat().st_size
+    unused = repo.unused_paths(folder)
+    return sizes, {
+        "total_bytes": _size(folder),
+        "video_bytes": by_type["video"],
+        "pdf_bytes": by_type["pdf"],
+        "transcript_bytes": transcripts,
+        "index_bytes": index,
+        "unused_files": len(unused),
+        "unused_bytes": sum(_size(path) for path in unused),
+    }
+
+
+def _open_folder(path: Path) -> None:
+    os.startfile(path)
 
 
 def _media_path(db: sqlite3.Connection, source_id: int) -> Path:
@@ -129,9 +167,16 @@ def create_app(database: Path = DATABASE) -> Flask:
     lock = Lock()
     setup = {"status": "idle", "stage": "Local models are not installed yet."}
 
+    def setup_snapshot():
+        info = models.model_status()
+        root = models.MODELS_DIR
+        free = shutil.disk_usage(root if root.exists() else root.parent).free
+        needed = max(0, info["total_bytes"] - info["downloaded_bytes"])
+        return {**setup, **info, "free_bytes": free, "enough_space": free >= needed}
+
     def install_models():
-        def stage(message, _progress=None):
-            setup["stage"] = message
+        def stage(event):
+            setup.update(stage=event["message"])
 
         try:
             prepare_models(database, stage)
@@ -153,7 +198,7 @@ def create_app(database: Path = DATABASE) -> Flask:
                     require_idle()
                     setup.update(status="running", stage="Checking local models…")
                     Thread(target=install_models, daemon=True, name="model-setup").start()
-            return dict(setup)
+            return setup_snapshot()
 
     @app.before_request
     def check_origin():
@@ -209,13 +254,28 @@ def create_app(database: Path = DATABASE) -> Flask:
         except OSError:
             abort(404)
 
+    def settings_payload(db):
+        search = search_settings(db)
+        return {"whisper_model": import_settings(db).whisper_model,
+                "whisper_models": list(WHISPER_MODELS),
+                "embedding_model": search.embedding_model, "reranker_model": search.reranker_model,
+                "gemini_configured": bool(cloud.api_key())}
+
     @app.get("/api/settings")
     def settings():
         with closing(repo.connect(database)) as db:
-            search = search_settings(db)
-            return {"whisper_model": import_settings(db).whisper_model,
-                    "embedding_model": search.embedding_model, "reranker_model": search.reranker_model,
-                    "gemini_configured": bool(cloud.api_key())}
+            return settings_payload(db)
+
+    @app.patch("/api/settings")
+    def update_settings():
+        data = _body()
+        if set(data) != {"whisper_model"} or data["whisper_model"] not in WHISPER_MODELS:
+            abort(400, "Choose a supported transcription model.")
+        with closing(repo.connect(database)) as db:
+            with db:
+                db.execute("INSERT OR REPLACE INTO settings(key, value) VALUES ('whisper_model', ?)",
+                           (data["whisper_model"],))
+            return settings_payload(db)
 
     @app.get("/api/status")
     def readiness():
@@ -230,13 +290,29 @@ def create_app(database: Path = DATABASE) -> Flask:
                 digest, status = None, str(error)
             except (ValueError, OSError):
                 digest, status = None, "Local embedding model unavailable"
-            info = {"embedding_status": status, "available": digest is not None}
+            info = {"embedding_status": status, "available": digest is not None,
+                    "models_bytes": _size(models.MODELS_DIR),
+                    "free_bytes": shutil.disk_usage(database.parent).free}
             if course_id:
                 info.update(pipeline.index_status(db, course_id, digest))
-                folder = repo.course_folder(db, course_id)
-                info["storage_bytes"] = sum(p.stat().st_size for p in folder.rglob("*")
-                                            if p.is_file() and p.resolve() == p)
+                info["storage_bytes"] = _size(repo.course_folder(db, course_id))
             return info
+
+    @app.post("/api/storage/open")
+    def open_storage():
+        data = _body()
+        with closing(repo.connect(database)) as db:
+            course_id = data.get("course_id")
+            folder = database.parent
+            if course_id is not None:
+                _require_course(db, course_id)
+                folder = repo.course_folder(db, course_id)
+        folder.mkdir(parents=True, exist_ok=True)
+        try:
+            _open_folder(folder)
+        except OSError:
+            abort(503, "Could not open the storage folder.")
+        return {"opened": True}
 
     @app.get("/api/courses/<int:course_id>/history")
     def history(course_id):
@@ -272,19 +348,43 @@ def create_app(database: Path = DATABASE) -> Flask:
         if any(not job.done() for job, _ in imports.values()):
             abort(429, "Please wait for course preparation to finish.")
 
-    def queue_import(course_id, path=None, cleanup=None):
+    def queue_import(course_id, path=None, cleanup=None, retry=None):
         if len(imports) == 8:
             imports.pop(next(iter(imports)))
         job_id = uuid4().hex
-        state = {"job_id": job_id, "stage": "Checking file…" if path else "Preparing course…",
-                 "progress": None}
+        kind = retry[1] if retry else "rebuild" if not path else (
+            "pdf" if path.suffix.lower() == ".pdf" else "video")
+        steps = [{"id": key, "label": label, "status": "pending", "completed": None, "total": None}
+                 for key, label in STEPS[kind]]
+        initial = "Retrying file…" if retry else "Checking file…" if path else "Preparing course…"
+        state = {"job_id": job_id, "stage": initial, "step": None, "completed": None, "total": None,
+                 "progress": None, "overall": 0.0, "steps": steps}
 
-        def stage(message):
-            state["stage"] = message
-            state["progress"] = _stage_progress(message)
+        def stage(event):
+            step = event.get("step")
+            completed, total = event.get("completed"), event.get("total")
+            state.update(stage=event["message"], step=step, completed=completed, total=total,
+                         progress=round(min(completed, total) / total, 3) if total else None)
+            index = next((i for i, item in enumerate(steps) if item["id"] == step), None)
+            if index is not None:
+                for item in steps[:index]:
+                    item["status"] = "done"
+                steps[index].update(status="active", completed=completed, total=total)
+                for item in steps[index + 1:]:
+                    item["status"] = "pending"
+            done = 0.0
+            for item in steps:
+                if item["status"] == "done":
+                    done += 1
+                elif item["status"] == "active" and item["total"]:
+                    done += min(item["completed"] or 0, item["total"]) / item["total"]
+            state["overall"] = round(done / len(steps), 3)
 
-        job = (submit_upload(database, course_id, path, stage) if path else
-               submit_rebuild(database, course_id, stage))
+        if retry:
+            job = submit_retry(database, course_id, retry[0], stage)
+        else:
+            job = (submit_upload(database, course_id, path, stage) if path else
+                   submit_rebuild(database, course_id, stage))
         imports[job_id] = job, state
         if cleanup:
             job.add_done_callback(lambda _: cleanup())
@@ -329,6 +429,22 @@ def create_app(database: Path = DATABASE) -> Flask:
                 del jobs[key]
             return {"deleted": True} if source_id is None else queue_import(course_id)
 
+    @app.post("/api/courses/<int:course_id>/cleanup")
+    def cleanup(course_id):
+        if _body().get("confirmed") is not True:
+            abort(400, "Confirm removal first.")
+        with lock, closing(repo.connect(database)) as db:
+            require_idle()
+            _require_course(db, course_id)
+            folder = repo.course_folder(db, course_id)
+            try:
+                repo.remove_unused(folder)
+            except TimeoutError:
+                abort(409, "Course is busy. Try again after the current operation finishes.")
+            except OSError:
+                abort(409, "Course is busy. Close any open file and try again.")
+            return {"removed": True}
+
     @app.post("/api/courses/<int:course_id>/rebuild")
     def rebuild(course_id):
         _body()
@@ -336,6 +452,20 @@ def create_app(database: Path = DATABASE) -> Flask:
             require_idle()
             _require_course(db, course_id)
             return queue_import(course_id)
+
+    @app.post("/api/courses/<int:course_id>/sources/<int:source_id>/retry")
+    def retry_source(course_id, source_id):
+        _body()
+        with lock, closing(repo.connect(database)) as db:
+            require_idle()
+            _require_course(db, course_id)
+            row = db.execute("SELECT status, type FROM sources WHERE course_id=? AND source_id=?",
+                             (course_id, source_id)).fetchone()
+            if not row:
+                abort(404, "Unknown material.")
+            if row[0] != "failed":
+                abort(409, "Only failed imports can be retried.")
+        return queue_import(course_id, retry=(source_id, row[1]))
 
     @app.get("/api/courses/<int:course_id>/sources")
     def sources(course_id):
@@ -347,9 +477,9 @@ def create_app(database: Path = DATABASE) -> Flask:
                    FROM sources WHERE course_id=? ORDER BY source_id""", (course_id,))
             items = [dict(row) for row in rows]
             folder = repo.course_folder(db, course_id)
-            storage = sum(p.stat().st_size for p in folder.rglob("*")
-                          if p.is_file() and p.resolve() == p)
+            sizes, storage = _storage(folder, items)
         for item in items:
+            item["size_bytes"] = sizes[item["source_id"]]
             if item["page_count"] is None:
                 del item["page_count"]
             if item["status"] != "ready" or item["duration_sec"] is None:
@@ -358,7 +488,7 @@ def create_app(database: Path = DATABASE) -> Flask:
             error = item["error_message"] or ""
             if "/" in error or "\\" in error:
                 item["error_message"] = "Import failed. See the local status command for details."
-        return {"sources": items, "storage_bytes": storage}
+        return {"sources": items, "storage_bytes": storage["total_bytes"], "storage": storage}
 
     @app.post("/api/courses/<int:course_id>/sources")
     def upload(course_id):

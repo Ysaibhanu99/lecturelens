@@ -90,5 +90,6 @@ def pdf_chunks(pages: list[str], settings: ImportSettings) -> list[Chunk]:
         if current:
             chunks.append(Chunk(current, page_no=number))
     if not chunks:
-        raise ValueError("no text layer; scanned PDFs are not supported")
+        raise ValueError("PDF has no text layer. LectureLens does not run OCR on scanned pages. "
+                         "Use a text-based PDF or add typed notes as a PDF.")
     return chunks

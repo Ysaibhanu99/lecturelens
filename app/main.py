@@ -37,7 +37,7 @@ def main() -> None:
             from core.ingest.importer import prepare_models
 
             repo.connect(DATABASE).close()
-            prepare_models(DATABASE, print)
+            prepare_models(DATABASE, lambda event: print(event["message"], flush=True))
             print("Local models ready.")
             return
         if args.command == "serve":

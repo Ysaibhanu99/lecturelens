@@ -54,18 +54,39 @@
       <div class="intro split"><h1 id="title">Loading courses…</h1><span class="meta" id="meta"></span></div>
       <div id="model-progress" hidden>
         <span role="status"></span>
-        <progress max="100" hidden></progress>
+        <progress id="banner-progress" max="100" aria-label="Model download progress" hidden></progress>
         <button class="add-action" id="retry-setup" hidden>Retry setup</button>
+        <button class="add-action" id="banner-storage" hidden>Check Storage</button>
+        <button class="add-action" id="continue-workspace" hidden>Go to workspace</button>
       </div>
-      <div id="status" role="status"></div>
+      <div id="search-warning" hidden>
+        <span id="search-warning-text"></span>
+        <button class="add-action" id="repair-quick">Repair search</button>
+      </div>
+      <div id="status-row" class="row">
+        <div id="status" role="status"></div>
+        <button class="add-action" id="ai-settings" hidden>Open AI Answers</button>
+      </div>
       <section id="library" hidden>
         <div id="welcome" hidden>
           <p>LectureLens searches your lectures and PDFs on this device. Your files, questions and search history stay on your computer.</p>
           <p>Gemini answers are optional. Tick the box below a question to send it and up to 5 matching passages to Google. Search works without it, even offline.</p>
         </div>
+        <div id="empty" hidden>
+          <p>This course has no material yet. Add a lecture video or text PDF. LectureLens keeps a managed copy and indexes it on this device.</p>
+        </div>
         <div class="row welcome-actions">
           <button class="watch" id="start">Create a course</button>
           <button class="add-action" id="welcome-settings" hidden>Open Settings</button>
+        </div>
+        <div id="task" hidden>
+          <p id="task-message" role="status"></p>
+          <ol class="stages" id="task-stages" hidden></ol>
+          <progress id="task-stage" max="100" aria-label="Current stage progress" hidden></progress>
+          <div id="task-overall-row" class="overall" hidden>
+            <small>Overall progress</small>
+            <progress id="task-overall" max="100" aria-label="Overall progress"></progress>
+          </div>
         </div>
         <ul id="materials"></ul>
       </section>
@@ -99,7 +120,7 @@
   <footer class="page">
     <form class="composer" id="search">
       <label class="sr-only" for="question">Search this course</label>
-      <textarea id="question" rows="1" required disabled placeholder="What would you like to learn?"></textarea>
+      <textarea id="question" rows="1" required disabled placeholder="What would you like to learn?" aria-keyshortcuts="/ Control+K"></textarea>
       <label class="row"><input type="checkbox" id="cloud" autocomplete="off">
         Send this question and up to 5 matching passages to Google Gemini. Google may use them to improve its products.</label>
       <div class="split">
@@ -144,38 +165,49 @@
   <p>Choose a video or text PDF. LectureLens indexes the material and calibrates search on this device. This may take a few minutes.</p>
   <form id="upload-form">
     <input type="file" id="file" required aria-label="Select material" accept=".mp4,.mov,.mkv,.avi,.webm,.pdf">
-    <progress id="import-progress" max="100" hidden></progress>
-    <p id="progress" role="status"></p>
+    <p id="upload-message" role="status"></p>
+    <ol class="stages" id="upload-stages" hidden></ol>
+    <progress id="upload-stage" max="100" aria-label="Current stage progress" hidden></progress>
+    <div id="upload-overall-row" class="overall" hidden>
+      <small>Overall progress</small>
+      <progress id="upload-overall" max="100" aria-label="Overall progress"></progress>
+    </div>
     <button class="watch">Import file</button>
   </form>
 </dialog>
 <dialog id="preferences" aria-labelledby="settings-title">
   {{ heading("settings-title", "Settings") }}
-  <section class="settings-section">
+  <section class="settings-section" id="appearance-section" tabindex="-1">
     <h3>Appearance</h3>
     <div class="split appearance"><label for="theme">Theme</label>
       <select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
     </div>
   </section>
-  <section class="settings-section">
+  <section class="settings-section" id="ai-section" tabindex="-1">
     <h3>AI Answers</h3>
     <p>Search runs on this device. Gemini answers are optional: tick the box below a question to send that question and up to 5 matching passages to Google.</p>
     <dl><dt>Gemini key</dt><dd id="gemini_status"></dd></dl>
   </section>
-  <section class="settings-section">
+  <section class="settings-section" id="processing-section" tabindex="-1">
     <h3>Search and Processing</h3>
     <dl>
       <dt>Local models</dt><dd id="local_models"></dd>
-      <dt>Transcription</dt><dd id="whisper_model"></dd>
+      <dt>Transcription model</dt><dd><select id="whisper_model" aria-label="Transcription model"></select></dd>
       <dt>Embedding model</dt><dd id="embedding_model"></dd>
       <dt>Reranker</dt><dd id="reranker_model"></dd>
+      <dt>BGE-M3</dt><dd id="model-bge"></dd>
+      <dt>MiniLM</dt><dd id="model-minilm"></dd>
+      <dt>Whisper Base</dt><dd id="model-whisper"></dd>
     </dl>
+    <p class="hint">Setup installs Whisper Base. Other transcription sizes need their files in the local model cache before import. The embedding model is fixed for local search.</p>
+    <p class="hint" id="setup-summary"></p>
     <button class="add-action" id="setup-models">Download local models</button>
-    <progress id="setup-progress" max="100" hidden></progress>
+    <progress id="setup-progress" max="100" aria-label="Model download progress" hidden></progress>
     <p id="setup-status" role="status"></p>
+    <button class="add-action" id="open-storage-warning" hidden>Open Storage to check disk space</button>
     <p class="hint">Downloads resume from the saved part if they stop. Choose Retry setup after a failure.</p>
   </section>
-  <section class="settings-section">
+  <section class="settings-section" id="storage-section" tabindex="-1">
     <h3>Storage</h3>
     <p id="storage-empty" hidden>Open a course to see its storage use.</p>
     <div id="course-status" hidden>
@@ -184,10 +216,35 @@
         <dt>Indexed passages</dt><dd id="indexed"></dd>
         <dt>Calibration</dt><dd id="calibration"></dd>
         <dt>Storage used</dt><dd id="storage"></dd>
+        <dt>Lecture files</dt><dd id="storage-video"></dd>
+        <dt>PDF files</dt><dd id="storage-pdf"></dd>
+        <dt>Transcripts</dt><dd id="storage-transcript"></dd>
+        <dt>Search index</dt><dd id="storage-index"></dd>
+        <dt>Model files (shared)</dt><dd id="storage-models"></dd>
+        <dt>Free disk space</dt><dd id="storage-free"></dd>
+        <dt>Unused temporary files</dt><dd id="storage-unused"></dd>
       </dl>
-      <button class="add-action" id="rebuild">Repair search index and calibration</button>
+      <p class="hint" id="calibration-help"></p>
+      <div class="row storage-actions">
+        <button class="add-action" id="rebuild">Repair search index and calibration</button>
+        <button class="add-action" id="open-storage">Open storage folder</button>
+        <button class="add-action" id="cleanup" hidden>Remove unused files</button>
+      </div>
       <p id="recovery" role="status"></p>
     </div>
+    <p id="model-partials" class="hint" hidden></p>
+  </section>
+  <section class="settings-section" id="help-section" tabindex="-1">
+    <h3>Help</h3>
+    <p><strong>First run:</strong> Open Search and Processing and choose Download local models. The local models need about 825 MB. Downloads resume if they stop.</p>
+    <p><strong>Scanned PDFs:</strong> LectureLens reads only PDFs with a text layer and does not run OCR. Use a text-based PDF or add typed notes as a PDF.</p>
+    <p><strong>Search preview only:</strong> Open Storage and choose Repair search index and calibration, or add more material.</p>
+    <p><strong>Gemini answers:</strong> Optional. Add GEMINI_API_KEY to the project's .env file. Local search and sources stay available without a key or quota.</p>
+  </section>
+  <section class="settings-section" id="about-section" tabindex="-1">
+    <h3>About</h3>
+    <p>LectureLens is a local study tool for lecture videos and text PDFs. Search runs on this computer with embedded ONNX models. Gemini answers are opt-in for each question.</p>
+    <p>Your files, questions and history stay in the project's data folder. Page Turn artwork and icons are included in ui/static/brand.</p>
   </section>
   <p role="alert"></p>
 </dialog>
@@ -198,9 +255,9 @@
     <div id="pdf" hidden>
       <div class="pdf-toolbar split">
         <div class="row">
-          <button id="page-prev" aria-label="Previous page">{{ icon("prev") }}</button>
+          <button id="page-prev" aria-label="Previous page" aria-keyshortcuts="ArrowLeft">{{ icon("prev") }}</button>
           <span id="page-label" aria-live="polite"></span>
-          <button id="page-next" aria-label="Next page">{{ icon("next") }}</button>
+          <button id="page-next" aria-label="Next page" aria-keyshortcuts="ArrowRight">{{ icon("next") }}</button>
         </div>
         <div class="row">
           <button id="zoom-out" aria-label="Zoom out">{{ icon("minus") }}</button>

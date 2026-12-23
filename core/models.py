@@ -46,6 +46,44 @@ def verified(path, spec):
     return path.is_file() and path.stat().st_size == size and _digest(path, path.stat().st_mtime_ns) == expected
 
 
+def _groups(root):
+    reranker = SearchSettings.reranker_model
+    cache = root / "reranker" / ("models--" + reranker.replace("/", "--"))
+    return [
+        ("BGE-M3", BGE, BGE_REV, BGE_FILES, root / "bge-m3"),
+        ("MiniLM", reranker, MINILM_REV, MINILM_FILES, cache / "snapshots" / MINILM_REV),
+        ("Whisper Base", "Systran/faster-whisper-base", WHISPER_REV, WHISPER_FILES, root / "whisper-base"),
+    ]
+
+
+def model_status(root=None):
+    """Report per-model readiness, downloaded bytes and incomplete parts."""
+    root = root or MODELS_DIR
+    components = []
+    partial = []
+    for label, _, _, files, folder in _groups(root):
+        done = total = 0
+        ready = True
+        for name, spec in files.items():
+            size = spec[0]
+            total += size
+            target = folder / name
+            part = target.with_name(target.name + ".part")
+            if verified(target, spec):
+                done += size
+            else:
+                ready = False
+                if part.is_file():
+                    done += min(part.stat().st_size, size)
+                    partial.append({"name": f"{label}/{name}.part", "bytes": part.stat().st_size})
+        components.append({"name": label, "ready": ready,
+                           "downloaded_bytes": done, "total_bytes": total})
+    return {"components": components,
+            "downloaded_bytes": sum(c["downloaded_bytes"] for c in components),
+            "total_bytes": sum(c["total_bytes"] for c in components),
+            "partial_files": partial}
+
+
 async def _fetch(client, url, target, spec, progress):
     size, _ = spec
     part = target.with_name(target.name + ".part")
@@ -56,7 +94,7 @@ async def _fetch(client, url, target, spec, progress):
             return
         offset = 0
     if shutil.disk_usage(target.parent).free < size - offset:
-        raise SearchSetupError("Not enough space for model setup. Free disk space and retry.")
+        raise SearchSetupError("Not enough disk space for local models. Free space and retry.")
     headers = {"Range": f"bytes={offset}-"} if offset else {}
     async with client.stream("GET", url, headers=headers) as response:
         response.raise_for_status()
@@ -80,16 +118,9 @@ async def _fetch(client, url, target, spec, progress):
 
 
 async def _install(root, stage):
-    reranker = SearchSettings.reranker_model
-    cache = root / "reranker" / ("models--" + reranker.replace("/", "--"))
-    groups = [
-        ("BGE-M3", BGE, BGE_REV, BGE_FILES, root / "bge-m3"),
-        ("MiniLM", reranker, MINILM_REV, MINILM_FILES, cache / "snapshots" / MINILM_REV),
-        ("Whisper Base", "Systran/faster-whisper-base", WHISPER_REV, WHISPER_FILES, root / "whisper-base"),
-    ]
     async with httpx.AsyncClient(follow_redirects=True, timeout=httpx.Timeout(180, connect=15)) as client:
-        for label, repo, revision, files, folder in groups:
-            stage(f"Checking {label}…")
+        for label, repo, revision, files, folder in _groups(root):
+            stage({"message": f"Checking {label}…", "step": label})
             for name, spec in files.items():
                 target = folder / name
                 if verified(target, spec):
@@ -97,22 +128,32 @@ async def _install(root, stage):
                 target.parent.mkdir(parents=True, exist_ok=True)
 
                 def progress(done, total):
-                    stage(f"Downloading {label} · {name} · {done * 100 // total}%")
+                    stage({"message": f"Downloading {label} · {name} · {done * 100 // total}%",
+                           "step": label, "completed": done, "total": total})
 
                 progress(0, spec[0])
                 await _fetch(client, f"https://huggingface.co/{repo}/resolve/{revision}/{name}",
                              target, spec, progress)
             if revision == MINILM_REV:
-                ref = cache / "refs" / "main"
+                ref = folder.parents[1] / "refs" / "main"
                 if not ref.exists() or ref.read_text().strip() != revision:
                     ref.parent.mkdir(parents=True, exist_ok=True)
                     ref.with_suffix(".part").write_text(revision, encoding="ascii")
                     ref.with_suffix(".part").replace(ref)
 
 
-def install(stage, root=MODELS_DIR):
+def install(stage, root=None):
+    root = root or MODELS_DIR
     root.mkdir(parents=True, exist_ok=True)
     with FileLock(root / "setup.lock", timeout=0):
+        status = model_status(root)
+        needed = status["total_bytes"] - status["downloaded_bytes"]
+        free = shutil.disk_usage(root).free
+        if needed > free:
+            shortfall = (needed - free + 1048575) // 1048576
+            raise SearchSetupError(
+                f"Not enough disk space for local models. Free at least {shortfall} MB and retry. "
+                "Open Settings → Storage to check disk space.")
         try:
             anyio.run(_install, root, stage)
         except httpx.HTTPError as error:

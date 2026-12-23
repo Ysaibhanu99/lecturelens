@@ -16,6 +16,7 @@ from core.search import embed, gate, pipeline, rerank
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "placeholder")
+    monkeypatch.setattr(api.models, "MODELS_DIR", tmp_path / "models")
     return api.create_app(tmp_path / "test.db").test_client()
 
 
@@ -75,8 +76,12 @@ def test_workspace_assets_history_and_settings(client, course):
         assert url.encode() in page.data
         assert client.get(url).status_code == 200
     assert set(client.get("/api/settings").json) == {
-        "whisper_model", "embedding_model", "reranker_model", "gemini_configured"}
+        "whisper_model", "whisper_models", "embedding_model", "reranker_model", "gemini_configured"}
     assert client.get("/api/settings").json["gemini_configured"] is True
+    assert client.get("/api/settings").json["whisper_models"][0] == "tiny"
+    assert client.patch("/api/settings", json={"whisper_model": "small"}).json["whisper_model"] == "small"
+    assert client.patch("/api/settings", json={"whisper_model": "huge"}).status_code == 400
+    assert client.patch("/api/settings", json={"other": 1}).status_code == 400
     for course_id, query in [(1, "first"), (2, "other"), (1, "next"), (1, "first")]:
         repo.log_search(course, course_id, query, None, "local", "local", 1, [])
     assert client.get("/api/courses/1/history").json == {"questions": ["first", "next"]}
@@ -234,7 +239,10 @@ def test_course_validation_and_browser_isolation(client):
     response = client.get(url)
     assert response.json == {"courses": [{"course_id": 1, "name": "X"}]}
     assert response.headers["Cache-Control"] == "no-store"
-    assert client.get("/api/courses/1/sources").json == {"sources": [], "storage_bytes": 0}
+    empty = client.get("/api/courses/1/sources").json
+    assert empty["sources"] == [] and empty["storage_bytes"] == 0
+    assert empty["storage"] == {"total_bytes": 0, "video_bytes": 0, "pdf_bytes": 0,
+        "transcript_bytes": 0, "index_bytes": 0, "unused_files": 0, "unused_bytes": 0}
     assert client.get("/api/courses/99/sources").status_code == 404
     assert "Import" in finish(client, submit(client)).json["error"]
 
@@ -297,7 +305,7 @@ def test_source_status_is_scoped_and_private(client, course):
     sources = data["sources"]
     assert data["storage_bytes"] == 0 and len(sources) == 2
     assert sources[0] == dict(source_id=1, file_name="demo.mp4", type="video",
-                              progress=0.4, status="processing", error_message=None)
+                              progress=0.4, status="processing", error_message=None, size_bytes=0)
     assert sources[1]["error_message"] and "private" not in str(sources)
 
 
@@ -315,8 +323,11 @@ def test_repair_reports_progress_and_blocks_removal(client, course, monkeypatch)
     try:
         assert started.wait(5)
         response = client.get(job.location)
-        assert response.status_code == 202 and "4 of 9" in response.json["stage"]
-        assert response.json["progress"] == 0.444
+        state = response.json
+        assert response.status_code == 202 and "4 of 9" in state["stage"]
+        assert (state["completed"], state["total"], state["progress"]) == (4, 9, 0.444)
+        assert state["overall"] == 0.222
+        assert [step["status"] for step in state["steps"]] == ["active", "pending"]
         assert client.delete("/api/courses/1/sources/1", json={"confirmed": True}).status_code == 429
     finally:
         resume.set()
@@ -446,19 +457,22 @@ def test_model_setup_runs_in_background_and_blocks_changes(client, course, monke
 
     def prepare(database, stage):
         stages.append(database.name)
-        stage("Downloading BGE-M3…")
+        stage({"message": "Downloading BGE-M3…"})
         started.set()
         assert release.wait(10)
 
     monkeypatch.setattr(api, "prepare_models", prepare)
-    assert client.get("/api/setup").json == {
-        "status": "idle", "stage": "Local models are not installed yet."}
+    idle = client.get("/api/setup").json
+    assert (idle["status"], idle["stage"]) == ("idle", "Local models are not installed yet.")
+    assert [item["name"] for item in idle["components"]] == ["BGE-M3", "MiniLM", "Whisper Base"]
+    assert idle["downloaded_bytes"] == 0 and idle["total_bytes"] > 800_000_000
+    assert idle["partial_files"] == [] and idle["free_bytes"] > 0 and idle["enough_space"]
     assert client.post("/api/setup", json=[]).status_code == 400
     response = client.post("/api/setup", json={})
     try:
         assert response.status_code == 200 and started.wait(5)
-        assert client.get("/api/setup").json == {
-            "status": "running", "stage": "Downloading BGE-M3…"}
+        running = client.get("/api/setup").json
+        assert (running["status"], running["stage"]) == ("running", "Downloading BGE-M3…")
         assert client.post("/api/setup", json={}).json["status"] == "running"
         assert client.delete("/api/courses/1", json={"confirmed": True}).status_code == 409
     finally:
@@ -466,7 +480,8 @@ def test_model_setup_runs_in_background_and_blocks_changes(client, course, monke
     deadline = time.monotonic() + 5
     while client.get("/api/setup").json["status"] == "running" and time.monotonic() < deadline:
         time.sleep(0.01)
-    assert client.get("/api/setup").json == {"status": "ready", "stage": "Local models ready."}
+    ready = client.get("/api/setup").json
+    assert (ready["status"], ready["stage"]) == ("ready", "Local models ready.")
     assert client.post("/api/setup", json={"automatic": True}).json["status"] == "ready"
     assert stages == ["test.db"]
 
@@ -486,8 +501,72 @@ def test_model_setup_failure_hides_private_error_paths(client, monkeypatch):
 
     monkeypatch.setattr(api, "prepare_models", fail(api.SearchSetupError("Not enough space.")))
     client.post("/api/setup", json={})
-    assert wait() == {"status": "failed", "stage": "Not enough space."}
+    state = wait()
+    assert (state["status"], state["stage"]) == ("failed", "Not enough space.")
     monkeypatch.setattr(api, "prepare_models", fail(OSError(r"C:\private\models\model.bin")))
     client.post("/api/setup", json={})
     state = wait()
     assert state["status"] == "failed" and "private" not in state["stage"]
+
+
+def test_retry_failed_import_uses_saved_original(client, course, monkeypatch):
+    assert client.post("/api/courses", json={"name": "Retry"}).status_code == 201
+    with pymupdf.open() as doc:
+        doc.new_page().insert_text((72, 72), "Chromosomes carry genetic information.")
+        content = doc.tobytes()
+    headers = {"X-LectureLens": "upload"}
+
+    def upload():
+        job = client.post("/api/courses/3/sources", headers=headers,
+                          data={"file": (BytesIO(content), "biology.pdf")})
+        assert job.status_code == 202 and job.location
+        return finish(client, job.location)
+
+    def broken(path):
+        raise ValueError("simulated extraction failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("core.ingest.importer.extract_pages", broken)
+        assert upload().status_code == 422
+    source = course.execute("SELECT source_id, file_name, status FROM sources WHERE course_id=3").fetchone()
+    assert source[1:] == ("biology.pdf", "failed")
+    monkeypatch.setattr(embed, "model_digest", lambda settings: "local")
+    monkeypatch.setattr(embed, "embed", lambda texts, settings:
+                        np.ones((len(texts), settings.dimensions), dtype="float32"))
+    monkeypatch.setattr(rerank, "revision", lambda model: "v1")
+    monkeypatch.setattr(rerank, "ranked_scores", lambda *args: [(0, 1)])
+    response = client.post(f"/api/courses/3/sources/{source[0]}/retry", json={})
+    assert response.status_code == 202 and response.location
+    result = finish(client, response.location).json
+    assert result["source_id"] == source[0] and not result["duplicate"]
+    assert course.execute("SELECT file_name, status FROM sources WHERE source_id=?",
+                          (source[0],)).fetchone() == ("biology.pdf", "ready")
+    assert client.post(f"/api/courses/3/sources/{source[0]}/retry", json={}).status_code == 409
+    assert client.post("/api/courses/3/sources/999/retry", json={}).status_code == 404
+
+
+def test_storage_breakdown_cleanup_and_open_folder(client, course, monkeypatch, tmp_path):
+    folder = repo.course_folder(course, 1)
+    (folder / "1").mkdir(parents=True)
+    (folder / "1/original.mp4").write_bytes(b"video!")
+    (folder / "1/transcript.base.json").write_bytes(b"{}")
+    (folder / "1/original.partial").write_bytes(b"temp")
+    (folder / "1/old.tmp").write_bytes(b"temp")
+    (folder / ".del-old").mkdir()
+    (folder / ".del-old/leftover.bin").write_bytes(b"old")
+    (folder / "search.zip").write_bytes(b"zipdata")
+    data = client.get("/api/courses/1/sources").json
+    assert data["sources"][0]["size_bytes"] == 16
+    assert data["storage"] == {"total_bytes": 26, "video_bytes": 16, "pdf_bytes": 0,
+        "transcript_bytes": 2, "index_bytes": 7, "unused_files": 3, "unused_bytes": 11}
+    opened = []
+    monkeypatch.setattr(api, "_open_folder", opened.append)
+    assert client.post("/api/storage/open", json={"course_id": 1}).json == {"opened": True}
+    assert client.post("/api/storage/open", json={"course_id": 99}).status_code == 404
+    assert opened == [folder]
+    assert client.post("/api/courses/1/cleanup", json={}).status_code == 400
+    assert client.post("/api/courses/1/cleanup", json={"confirmed": True}).json == {"removed": True}
+    assert (folder / "1/original.mp4").read_bytes() == b"video!"
+    assert (folder / "1/transcript.base.json").exists() and (folder / "search.zip").exists()
+    assert not (folder / "1/old.tmp").exists() and not (folder / ".del-old").exists()
+    assert client.get("/api/courses/1/sources").json["storage"]["unused_files"] == 0

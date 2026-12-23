@@ -48,7 +48,7 @@ async def _post(body, key):
 def generate(question, results, key):
     """Return only validated claims or a safe message, never raw provider errors."""
     if not key:
-        return {"message": "Answer unavailable. Set GEMINI_API_KEY in .env."}
+        return {"message": "Answer unavailable. Set GEMINI_API_KEY in .env. See Settings → AI Answers."}
     passages = {f"[C{hit['chunk_id']}]": hit["snippet"] for hit in results[:5]}
     data = json.dumps({"question": question, "passages": passages})
     body = {"systemInstruction": {"parts": [{"text": PROMPT}]},

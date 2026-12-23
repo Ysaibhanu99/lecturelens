@@ -44,5 +44,5 @@ def test_pdf_keeps_page_numbers_and_paragraphs():
         Chunk("First paragraph.", page_no=2), Chunk("Second paragraph.", page_no=2),
         Chunk("1234567890", page_no=3), Chunk("a" * 20, page_no=4),
         Chunk("a" * 20, page_no=4), Chunk("a", page_no=4)]
-    with pytest.raises(ValueError, match="no text layer; scanned PDFs are not supported"):
+    with pytest.raises(ValueError, match="no text layer"):
         pdf_chunks(["", "header"], DEFAULTS)
