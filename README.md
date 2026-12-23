@@ -222,6 +222,6 @@ Git ignores `.env`, `.venv/`, `data/`, `local-only/`, lecture videos, PDFs and t
 
 ## Next milestone
 
-Verify lecture slides and evaluate the gate on independent human-written questions, including real college material.
+Evaluate the gate on independent human-written questions, including real college material. See the [Day 10 live checks](docs/day-10.md) for Gemini timings, citation checks and remaining limits.
 
 See the [Day 8 progress report](docs/day-08.md), [product requirements](PRD.md), [development rules](ProjectAgentRules.md) and [database notes](docs/database.md).
