@@ -127,23 +127,35 @@ def displayed(hybrid: list[Candidate], ranked: list[Candidate], cutoff: float | 
         return []
     first = ranked[0].passage
     if first.page_no is not None:
+        terms = set(bm25.tokenize(question))
+        leading_terms = terms.intersection(bm25.tokenize(first.text))
         # Partial identifier matches can point at an entirely different table group.
-        codes = {t for t in bm25.tokenize(question) if t.isalnum() and not t.isalpha() and not t.isdigit()}
+        codes = {t for t in terms if t.isalnum() and not t.isalpha() and not t.isdigit()}
         if codes:
             exact = [c for c in ranked if c.passage.source_id == first.source_id
                      and (cutoff is None or gate.accepts(c.score, cutoff))
                      and codes.issubset(bm25.tokenize(c.passage.text))]
             if exact:
                 return distinct_pages(exact, limit)
-    disagree = first.chunk_id != hybrid[0].passage.chunk_id
-    supported = {c.passage.chunk_id for c in distinct_pages(hybrid, limit)}
+
+    def location(p):
+        return (p.source_id, p.page_no) if p.page_no is not None else p.chunk_id
+
+    disagree = location(first) != location(hybrid[0].passage)
+    supported = {location(c.passage) for c in distinct_pages(hybrid, limit)}
     shown = ranked[:1]
     for candidate in distinct_pages(ranked, limit)[1:]:
         p = candidate.passage
-        if p.chunk_id not in supported:
+        if location(p) not in supported:
+            continue
+        # Preserve the hybrid winner when both rankings place it in the same lecture's top five.
+        alternate = (p.page_no is None and p.source_id == first.source_id
+                     and p.chunk_id == hybrid[0].passage.chunk_id)
+        if not alternate and cutoff is not None and not gate.accepts(candidate.score, cutoff):
             continue
         if p.page_no is not None and p.source_id == first.source_id:
-            if cutoff is not None and not gate.accepts(candidate.score, cutoff):
+            # Keep continuations with equal coverage and pages contributing a new query term.
+            if terms.intersection(bm25.tokenize(p.text)) < leading_terms:
                 continue
         elif not disagree:
             continue

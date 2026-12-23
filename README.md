@@ -2,11 +2,11 @@
 
 LectureLens is a Windows study tool in development. Search a course's recorded lectures and text PDFs in plain English to find a video timestamp or PDF page. If the course has no strong match, the response is “This wasn't covered in your material.”
 
-**Day 10 — Optional Gemini answers.** The desktop and browser share the same local Flask API and course library. Search returns passages by default. Local answer generation is deferred. Ollama still provides embeddings.
+**Day 11 — Evidence checks and answer copying.** The desktop and browser share the same local Flask API and course library. Search returns passages by default. Local answer generation is deferred. Ollama still provides embeddings.
 
 For a generated answer, put a plain `GEMINI_API_KEY=...` line in the ignored project `.env` file. A process environment variable of the same name takes precedence. Check the Gemini box below the question for each search. A calibrated match sends the question and up to five labelled passages to Gemini 3.1 Flash-Lite. Google may use free-tier submissions to improve products. Keep sensitive material local.
 
-Select a numbered citation to open the page or timestamp. LectureLens checks that every claim cites a supplied passage ID. Check the source to confirm the claim itself. Missing credentials, invalid replies, timeouts and quota errors leave Sources available. Previews and declined searches never call Gemini.
+Select a numbered citation to open the page or timestamp. LectureLens requires a verbatim supporting excerpt for every cited passage and checks numeric tokens against those excerpts. **Copy answer** includes the cited filenames and locations. Check the source to confirm the claim itself. Missing credentials, invalid replies, timeouts and quota errors leave Sources available. Previews and declined searches never call Gemini.
 
 The [Page Turn logo kit](docs/LectureLens-Page-Turn.zip) includes the vector artwork, screen and print exports, icons and a one-page usage guide. The app loads its icons locally from [ui/static/brand](ui/static/brand).
 
@@ -61,7 +61,7 @@ Open [LectureLens](http://127.0.0.1:5000/) in Edge. The server listens only on `
 | GET `/api/courses/1/history` | | Up to eight recent distinct questions for the selected course |
 | GET `/api/settings` | | Configured local model names |
 | POST `/api/search` | `{"course_id":1,"question":"What is ValueError?","use_cloud":false}` | 202 with `job_id` and a `Location` header. Set `use_cloud` to true only with consent for this question. |
-| GET `/api/search/{job_id}` | | 202 while running, then 200 with `outcome` and `results`. Gemini adds an `answer` array of claims with `text` and `citations` or a failure `message`. |
+| GET `/api/search/{job_id}` | | 202 with the current `stage` while running, then 200 with `outcome` and `results`. Gemini adds an `answer` array of claims with `text` and `citations` or a failure `message`. |
 
 The workspace sends `"allow_preview": true` on search. With missing or outdated calibration this returns `outcome: "preview"` without a found or not-found decision. Other clients default to requiring calibration. A ready source has stored chunks. Wait for the upload job to finish before searching. [CLI imports](#import-a-course) still use a separate [index command](#search-an-imported-course) after the batch.
 
@@ -147,9 +147,9 @@ The sweep scores up to 20 hybrid passages per question on CPU. It tests cutoffs 
 
 Omit `--apply` to write the dated sweep report without replacing the course's calibration. Applying stores the cutoff, question set, date, index identity and model revision locally. Repeat calibration after changing the course content, model snapshot or retrieval settings. Missing weights or calibration produce an error. Hybrid preview remains available.
 
-Reranked mode splits identifiers such as `ValueError` into words for MiniLM, keeping the original question and passages intact. If the highest score falls below the cutoff, it prints “This wasn't covered in your material.” Otherwise it cites the best passage and includes shared alternatives when the rankings disagree. Raw scores can be negative.
+Reranked mode splits identifiers such as `ValueError` into words for MiniLM, keeping the original question and passages intact. If the highest score falls below the cutoff, it prints “This wasn't covered in your material.” Otherwise it cites the best passage and includes shared alternatives when the rankings disagree. Secondary passages must pass the cutoff except for the hybrid winner from the same video when both rankings place it in their top five. Raw scores can be negative.
 
-PDF citations count each page once per file. Other pages of the leading PDF can appear even when both rankings agree on the first passage. Their passages must appear in both top-five lists after page deduplication and pass the cutoff. For letter-and-number codes such as `B12`, qualifying exact token matches in that PDF take priority across the full reranked candidate list. Results still have a five-citation default limit.
+PDF citations count each page once per file. Other pages of the leading PDF can appear even when both rankings agree on the first passage. The page must appear in both top-five lists after deduplication. Its best reranked passage must pass the cutoff and cannot match a strict subset of the leading passage’s query terms. For letter-and-number codes such as `B12`, qualifying exact token matches in that PDF take priority across the full reranked candidate list. Results still have a five-citation default limit.
 
 Completed reranked searches store the question, decision, models, cutoff and displayed chunk IDs in local SQLite history. Evaluation and preview commands leave that history unchanged.
 
@@ -171,7 +171,7 @@ Once the course has a saved calibration, run the same CSV through keyword (A), s
 python -m eval.run_eval --course 1 --questions eval/questions_v1.csv --all
 ```
 
-The table and dated `day7-*.json` file use the first five displayed slots for every mode. Declines score zero for answerable questions. Hit@5 counts questions with a labelled match. MRR@5 rewards earlier matches. Precision@5 counts matching passages across five slots per answerable question. Citation accuracy uses all shown passages, allowing video starts within 30 seconds of the labelled interval. Repeated explanations outside a single label may count as misses.
+The table and dated `day11-dev-*.json` file use the first five displayed slots for every mode. Declines score zero for answerable questions. Hit@5 counts questions with a labelled match. MRR@5 rewards earlier matches. Precision@5 counts matching passages across five slots per answerable question. Citation accuracy uses all shown passages, allowing video starts within 30 seconds of the labelled interval. Repeated explanations outside a single label may count as misses.
 
 For each mode, an empty list counts as a decline. A–C have no calibrated gate. The unsupported-answer rate measures unsupported questions with any passage shown. No generated answer is evaluated. P50, P95 and P99 use nearest-rank timings in seconds for all questions. The JSON includes candidate and displayed chunk IDs, first matching ranks, model versions, calibration source and question digest. It excludes question text and passage text.
 
@@ -212,7 +212,7 @@ The defaults in [core/settings.py](core/settings.py) control model size, time wi
 | [core/settings.py](core/settings.py) | Local database, course and model paths |
 | [core/ingest/](core/ingest/) | Video preparation, transcription, PDF extraction, chunking and background import |
 | [core/search/](core/search/) | BGE-M3, FAISS, BM25L, rank fusion, MiniLM reranking and relevance gate |
-| [core/llm/](core/llm/) | Planned LLM answers and citation validation |
+| [core/llm/](core/llm/) | Gemini answers and local evidence validation |
 | [ui/](ui/) | Local search workspace, course navigation and media viewer |
 | [eval/](eval/) | Draft questions, candidate retrieval checks and dated results |
 | [tests/](tests/) | Automated checks and space for small synthetic fixtures |
@@ -222,7 +222,7 @@ Git ignores `.env`, `.venv/`, `data/`, `local-only/`, lecture videos, PDFs and t
 
 ## Next milestone
 
-Evaluate the gate on independent human-written questions, including real college material. See the [Day 10 live checks](docs/day-10.md) for Gemini timings, citation checks and remaining limits.
+**Final evaluation pending.** See the [Day 11 development report](docs/day-11.md) and [blank human question collection template](eval/human_questions_template.csv). The six-column collection sheet needs conversion to the evaluation schema before scoring. Keep author names and completed sheets private.
 
 **Progress reports** — [Day 8 · Browser workspace](docs/day-08.md) · [Day 9 · Windows desktop and search repair](docs/day-09.md) · [Day 10 · Gemini answers](docs/day-10.md)
 

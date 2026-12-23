@@ -56,6 +56,7 @@ lecturelens/
   docs/database.md        # schema history
   docs/day-08.md          # local workspace and automatic calibration
   docs/day-09.md          # Windows desktop, citation navigation and search repair
+  docs/day-11.md          # development results and pending independent evaluation
   docs/day-10.md          # opt-in Gemini answers and live checks
   docs/LectureLens-Page-Turn.zip  # logo kit and usage guide
   local-only/             # ignored experiments, reports and sample materials
@@ -123,7 +124,7 @@ pip freeze > requirements.txt               # only after a verified working inst
 - Log with the `logging` module. Never log API keys or full course text.
 - Long work (transcribing, embedding) runs in a background thread. Never block a Flask request on it.
 - Workspace uploads index and run a provisional course-specific sweep in the background. Keep a valid calibration on duplicate uploads. Retain saved passages and allow retries after failure. CLI batches still index separately.
-- POST /api/search submits one reranked search. Poll its Location with GET. Only the worker runs the pipeline and writes the decision. With explicit allow_preview, missing or stale calibration permits only a labelled preview with no history or decision. PDF citations follow FR-16 across distinct pages.
+- POST /api/search submits one reranked search. Poll its Location with GET. Only the worker runs the pipeline and writes the decision. With explicit allow_preview, missing or stale calibration permits only a labelled preview with no history or decision. PDF citations follow FR-16 across distinct pages. Require a matching excerpt per citation and check numbers before returning any generated claim.
 - Each source is written to the database in one transaction so a crash leaves no half-written chunks.
 - Frontend JavaScript: plain `fetch`, no inline secrets, no external CDN (the app must work offline).
 - Comments explain why, not what. Do not leave dead code or commented-out blocks.
@@ -141,6 +142,7 @@ pip freeze > requirements.txt               # only after a verified working inst
 - Evaluation results are produced only by `eval/run_eval.py`. Never edit a result file by hand.
 - Never tune the threshold, chunk size or any parameter by looking at the final results and then reporting those same results as if untouched. If parameters were tuned on a question set, say so.
 - Always report not-found accuracy together with the false-decline rate.
+- Keep AI drafts and synthetic checks labelled as development results. The blank eval/human_questions_template.csv is for collection only.
 - Every reported number carries its configuration, model names, threshold and question-set version.
 - Do not write evaluation questions that copy transcript sentences. Questions must use student wording.
 - Automatic term probes are provisional calibration inputs only. Keep them out of history and separate from human-written evaluation.

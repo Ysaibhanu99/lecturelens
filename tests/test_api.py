@@ -388,14 +388,14 @@ def test_search_citations_decline_and_single_log_per_job(client, course, monkeyp
     assert response.status_code == 503 and "calibration" in response.json["error"]
     monkeypatch.setattr(gate, "threshold", lambda *args: 0)
     monkeypatch.setattr(rerank, "ranked_scores", lambda q, texts, *args:
-                        [(1, 3 if q == "number" else -1), (0, -2)])
+                        [(1, 3), (0, 0)] if q == "number" else [(1, -1), (0, -2)])
     url = submit(client)
     response = finish(client, url)
     assert response.status_code == 200 and response.json["outcome"] == "found"
     pdf, video = response.json["results"]
     assert pdf == dict(rank=1, score=3, chunk_id=2, source_id=2, file_name="notes.pdf",
                        source_type="pdf", page_no=3, start_sec=None, end_sec=None, snippet="syntax errors")
-    assert video == dict(rank=2, score=-2, chunk_id=1, source_id=1, file_name="demo.mp4",
+    assert video == dict(rank=2, score=0, chunk_id=1, source_id=1, file_name="demo.mp4",
                          source_type="video", page_no=None, start_sec=3.2, end_sec=35.5,
                          snippet="integer conversion")
     assert client.get(url).json == response.json
@@ -427,7 +427,8 @@ def test_busy_worker_does_not_block_requests_or_expose_errors(client, course, mo
     try:
         url = submit(client)
         assert started.wait(5)
-        assert client.get(url).status_code == 202
+        pending = client.get(url)
+        assert pending.status_code == 202 and pending.json["stage"] == "Finding relevant passages…"
         assert client.get("/api/courses").status_code == 200
         assert client.post("/api/search", json=dict(course_id=1, question="x")).status_code == 429
         assert client.delete("/api/courses/1", json={"confirmed": True}).status_code == 409

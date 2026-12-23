@@ -36,7 +36,7 @@ def _encoder(model: str, version: str):
     root = MODELS_DIR / "reranker"
     snapshot = root / ("models--" + model.replace("/", "--")) / "snapshots" / version
     return TextCrossEncoder(model, cache_dir=str(root), specific_model_path=str(snapshot),
-                            cuda=False, local_files_only=True)
+                            cuda=False, local_files_only=True, threads=2)
 
 
 def ranked_scores(question: str, texts: list[str], model: str,

@@ -283,9 +283,33 @@ def test_disagreement_keeps_only_shared_alternatives_in_reranker_order(course):
     ranked = [Candidate(i, 6 - i, p) for i, p in enumerate([other, extra, video, pdf], 1)]
     results = displayed(hybrid, ranked, 2, 3)
     assert results == [Candidate(1, 5, other), Candidate(2, 3, video)]
+    assert displayed(hybrid, ranked, 4, 3) == ranked[:1]
     assert displayed(hybrid, ranked, 6, 3) == []
     assert displayed(hybrid, ranked, 5, 1) == ranked[:1]
     assert displayed([], [], 5, 3) == []
+
+
+def test_split_pdf_page_can_be_supported_by_a_different_chunk(course):
+    _, pdf = repo.passages(course, 1)
+    first = Candidate(1, 5, pdf)
+    other = Candidate(2, 3, pdf._replace(chunk_id=8, page_no=6))
+    split = Candidate(2, 2, other.passage._replace(chunk_id=9))
+    assert displayed([first, split], [first, other], 3, 2) == [first, other]
+
+
+def test_pdf_alternatives_keep_continuations_and_new_terms(course):
+    _, pdf = repo.passages(course, 1)
+    rows = ["Orchid rooms", "rooms", "Orchid rooms", "Cedar rooms"]
+    hits = [Candidate(i, 8-i, pdf._replace(chunk_id=i, page_no=i, text=t))
+            for i, t in enumerate(rows, 1)]
+    shown = displayed(hits, hits, 2, 5, "Compare Orchid and Cedar rooms")
+    assert [h.passage.page_no for h in shown] == [1, 3, 4]
+
+
+def test_same_lecture_disagreement_keeps_hybrid_winner_but_drops_weak_extras(course):
+    video, _ = repo.passages(course, 1)
+    ranked = [Candidate(i, score, video._replace(chunk_id=i)) for i, score in enumerate([5, 1, 0], 1)]
+    assert displayed(ranked[::-1], ranked, 3, 3) == [ranked[0], ranked[2]._replace(rank=2)]
 
 
 def test_unrelated_questions_return_no_passages_or_cloud_calls(calibrated, monkeypatch):
@@ -343,7 +367,8 @@ def test_evaluation_scores_only_displayed_passages(calibrated, tmp_path):
     assert final["details"]["2"]["first_hit"] is None
     assert final["details"]["2"]["shown_ids"] == []
     assert final["hit_rate_at_5"] == final["mrr_at_5"] == 0.5
-    assert final["precision_at_5"] == 0.1 and final["citation_accuracy"] == 0.5
+    assert final["details"]["1"]["shown_ids"] == [1]
+    assert final["precision_at_5"] == 0.1 and final["citation_accuracy"] == 1
     assert final["false_decline_rate"] == 0.5 and final["not_found_accuracy"] == 1
     assert final["unsupported_answer_rate"] == 0
     assert report["results"]["C_hybrid"]["unsupported_answer_rate"] == 1

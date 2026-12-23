@@ -270,7 +270,7 @@ def evaluate_all(db: sqlite3.Connection, course_id: int, path: Path) -> dict:
     positives = sum(q["answerable"] == "yes" for q in questions)
     draft = any("ai draft" in q["notes"].casefold() for q in questions)
     return {
-        "configuration": "Day 7 A-D, D cites consensus or jointly ranked alternatives",
+        "configuration": "Day 11 development A-D, D filters weaker PDF term coverage and retains same-lecture hybrid winner",
         "course_id": course_id, "question_set": path.stem,
         "question_digest": sha256(json.dumps(questions, sort_keys=True).encode()).hexdigest(),
         "question_set_status": "AI-drafted development set" if draft else "Authorship unverified",
@@ -311,7 +311,7 @@ if __name__ == "__main__":
             result = (evaluate_all(connection, args.course, args.questions) if args.all
                       else preview(connection, args.course, args.questions, sweep=args.sweep))
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-        prefix = "day7" if args.all else ("sweep" if args.sweep else "preview")
+        prefix = "day11-dev" if args.all else ("sweep" if args.sweep else "preview")
         output = Path(__file__).parent / "results" / f"{prefix}-{stamp}.json"
         output.parent.mkdir(exist_ok=True)
         with output.open("x", encoding="utf-8") as file:

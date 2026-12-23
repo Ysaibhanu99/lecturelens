@@ -107,7 +107,7 @@ The Day 6 CLI keeps keyword, semantic and hybrid previews alongside reranked sea
 | FR-13 | Accept a question of up to 500 characters, scoped to one course | Must | Empty or over-long input shows a message and does not search |
 | FR-14 | Run meaning search and BM25 search, each returning its top 20 | Must | Both lists are visible in debug output |
 | FR-15 | Merge both lists with Reciprocal Rank Fusion (k = 60) | Must | A chunk ranked high in both lists outranks one ranked high in only one |
-| FR-16 | Rerank the merged top 20 and consider up to five citations | Must | After the gate accepts, cite the best result and shared top-five alternatives on disagreement. Count PDF pages once per file. Include corroborated pages of the leading PDF above or at the cutoff even on agreement. Prefer qualifying exact alphanumeric identifiers in that PDF. |
+| FR-16 | Rerank the merged top 20 and consider up to five citations | Must | After the gate accepts, cite the best result and shared top-five alternatives on disagreement. Gate shared alternatives except the same-video hybrid winner. Count PDF pages once per file and omit weaker same-file alternatives matching a strict subset of the leading page’s query terms. Include corroborated pages of the leading PDF above or at the cutoff even on agreement. Prefer qualifying exact alphanumeric identifiers in that PDF. |
 | FR-17 | Not-found check: if the best reranker score is below the threshold, return the outcome not_found and no results | Must | R-01; tested with at least 5 deliberately unrelated questions |
 | FR-18 | Return for each result the source name, type, location (time range or page), snippet and score | Must | All fields come from chunk metadata (R-02) |
 | FR-19 | Log every search with question, outcome, best score, model names and threshold | Must | One row in search_log per search |
@@ -130,7 +130,7 @@ The Day 6 CLI keeps keyword, semantic and hybrid previews alongside reranked sea
 |---|---|---|---|
 | FR-27 | An LLM must generate every answer from the retrieved course evidence. Use a local model by default. Cloud processing requires explicit consent. | Must | A supported question produces a cited answer offline. No cloud request occurs without consent (R-04, R-19). |
 | FR-28 | Send only the question and the top 3 to 5 chunks, each labelled with an ID | Must | A test inspects the request: no other course text is included |
-| FR-29 | Validate every answer against the supplied chunk IDs before display | Must | Reject missing or unknown citations from either model (R-17). |
+| FR-29 | Validate every answer against the supplied chunk IDs before display | Must | Reject missing or unknown citations, quotes absent from cited passages and unsupported numeric tokens (R-17). Show search progress and allow copying the answer with source locations. |
 | FR-30 | If generation or validation fails, show an answer-unavailable status and keep the passages under Sources | Must | No passage or invalid output appears as the answer. Cloud requests follow R-18. |
 | FR-31 | Skip generation for not-found results and uncalibrated previews | Must | Neither local nor cloud generation runs. FR-23 still applies to not-found results. |
 
