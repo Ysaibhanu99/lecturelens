@@ -314,16 +314,14 @@ function excerpt(hit, hits) {
 }
 
 function displayResults(hits, claims) {
-  const answer = $("#answer");
+  const answer = $("#claims");
   answer.replaceChildren();
-  answer.hidden = !claims;
+  $("#answer").hidden = !claims;
   if (claims) {
-    const heading = document.createElement("h2");
-    heading.className = "more";
-    heading.textContent = "Gemini answer";
-    answer.append(heading);
+    const sources = new Set();
     for (const claim of claims) {
-      answer.append(claim.text);
+      const paragraph = document.createElement("p");
+      paragraph.textContent = claim.text;
       for (const label of claim.citations) {
         const hit = hits.find(item => "[C" + item.chunk_id + "]" === label);
         const link = document.createElement("button");
@@ -331,10 +329,21 @@ function displayResults(hits, claims) {
         link.title = hit.file_name + " · " + locationText(hit);
         link.setAttribute("aria-label", "Open source " + hit.rank + ", " + link.title);
         link.onclick = () => openMedia(hit, hits);
-        answer.append(" ", link);
+        paragraph.append(" ", link);
+        sources.add(link.textContent + " " + link.title);
       }
-      answer.append(" ");
+      answer.append(paragraph);
     }
+    const copy = $("#copy-answer");
+    copy.textContent = "Copy answer";
+    copy.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(answer.innerText + "\n\n" + [...sources].join("\n"));
+        copy.textContent = "Copied";
+      } catch {
+        copy.textContent = "Copy failed. Select text manually.";
+      }
+    };
   }
   const first = hits[0];
   const sameSource = hits.filter(hit => hit.source_id === first.source_id);
@@ -407,11 +416,12 @@ $("#search").onsubmit = async event => {
   searching = true;
   updateSearch();
   reset(text);
-  status(useCloud ? "Searching your course and requesting a Gemini answer…" : "Searching your course…");
+  status("Searching your course…");
   try {
     let result = await api("/api/search", {course_id: course.id, question: text,
       allow_preview: true, use_cloud: useCloud});
     while (result.job_id) {
+      if (course === current && result.stage && result.stage !== $("#status").textContent) status(result.stage);
       await pause(250);
       result = await api("/api/search/" + result.job_id);
     }

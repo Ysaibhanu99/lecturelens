@@ -1,15 +1,31 @@
 """Validate every claim before returning any generated text."""
 
+import re
+
+
+def numbers(text):
+    return set(re.findall(r"-?\d+(?:[.,]\d+)*%?", text))
+
 
 def validate(claims, passages):
     if not isinstance(claims, list) or not 1 <= len(claims) <= 6:
         raise ValueError
     answer = []
     for claim in claims:
-        text, labels = claim["text"], claim["citations"]
-        if (not isinstance(text, str) or not text.strip() or "[" in text or "]" in text
-                or not isinstance(labels, list) or not labels
-                or any(label not in passages for label in labels)):
+        if not isinstance(claim, dict):
             raise ValueError
-        answer.append({"text": text.strip(), "citations": list(dict.fromkeys(labels))})
+        text, evidence = claim.get("text"), claim.get("evidence")
+        if (not isinstance(text, str) or not text.strip() or "[" in text or "]" in text
+                or not isinstance(evidence, dict) or not evidence):
+            raise ValueError
+        for label, quote in evidence.items():
+            if label not in passages or not isinstance(quote, str) or not quote.strip():
+                raise ValueError
+            source = passages[label]
+            if (" ".join(quote.split()) not in " ".join(source.split())
+                    or not numbers(quote) <= numbers(source)):
+                raise ValueError
+        if not numbers(text) <= numbers(" ".join(evidence.values())):
+            raise ValueError
+        answer.append({"text": text.strip(), "citations": list(evidence)})
     return {"answer": answer}

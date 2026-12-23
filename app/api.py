@@ -72,7 +72,7 @@ def _media_path(db: sqlite3.Connection, source_id: int) -> Path:
 
 
 def _search(database: Path, course_id: int, question: str, allow_preview: bool,
-            use_cloud: bool) -> tuple[dict, int]:
+            use_cloud: bool, state: dict) -> tuple[dict, int]:
     outcome = "found"
     key = cloud.api_key() if use_cloud else ""
     try:
@@ -102,6 +102,7 @@ def _search(database: Path, course_id: int, question: str, allow_preview: bool,
                             page_no=passage.page_no))
     result = {"outcome": outcome, "results": results}
     if use_cloud and outcome == "found":
+        state["stage"] = "Generating a Gemini answer and checking citations…"
         result.update(cloud.generate(question, results, key))
     return result, 200
 
@@ -268,7 +269,7 @@ def create_app(database: Path = DATABASE) -> Flask:
         with lock, closing(repo.connect(database)) as db:
             require_idle()
             _require_course(db, course_id)
-            related = [key for key, (cid, _, _) in jobs.items() if cid == course_id]
+            related = [key for key, (cid, _, _, _) in jobs.items() if cid == course_id]
             if any(not jobs[key][2].done() for key in related):
                 abort(409, "Wait for the current search to finish.")
             if source_id is not None and not 0 < source_id < 2**63:
@@ -378,13 +379,14 @@ def create_app(database: Path = DATABASE) -> Flask:
             abort(400, "Question must contain 1 to 500 characters.")
         with lock, closing(repo.connect(database)) as db:
             _require_course(db, course_id)
-            if any(not job.done() for _, _, job in jobs.values()):
+            if any(not job.done() for _, _, job, _ in jobs.values()):
                 abort(429, "A search is already running.")
             if len(jobs) == 8:
                 jobs.pop(next(iter(jobs)))
             job_id = uuid4().hex
-            job = worker.submit(_search, database, course_id, question, allow_preview, use_cloud)
-            jobs[job_id] = course_id, monotonic(), job
+            state = {"job_id": job_id, "stage": "Finding relevant passages…"}
+            job = worker.submit(_search, database, course_id, question, allow_preview, use_cloud, state)
+            jobs[job_id] = course_id, monotonic(), job, state
         return {"job_id": job_id}, 202, {"Location": url_for("search_result", job_id=job_id)}
 
     @app.get("/api/search/<job_id>")
@@ -392,10 +394,10 @@ def create_app(database: Path = DATABASE) -> Flask:
         with lock:
             if job_id not in jobs:
                 abort(404, "Unknown or expired search.")
-            course_id, started, job = jobs[job_id]
+            course_id, started, job, state = jobs[job_id]
             if not job.done():
-                jobs[job_id] = course_id, monotonic(), job
-                return {"job_id": job_id}, 202
+                jobs[job_id] = course_id, monotonic(), job, state
+                return state, 202
             if monotonic() - started > 300:
                 del jobs[job_id]
                 abort(404, "Unknown or expired search.")

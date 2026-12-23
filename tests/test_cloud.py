@@ -16,7 +16,7 @@ def test_gemini_payload_and_answer(monkeypatch, tmp_path):
     cloud.ENV.write_text("GEMINI_API_KEY=placeholder")
     hits = [dict(chunk_id=i, snippet=str(i), file_name="private") for i in range(6)]
     claims = [{"text": "Example.", "citations": ["[C2]"]}]
-    part = {"text": json.dumps(claims)}
+    part = {"text": json.dumps([{"text": "Example.", "evidence": {"[C2]": "2"}}])}
     post.return_value.status_code = 200
     post.return_value.json.return_value = {"candidates": [
         {"finishReason": "STOP", "content": {"parts": [part]}}]}
@@ -26,8 +26,10 @@ def test_gemini_payload_and_answer(monkeypatch, tmp_path):
     assert args["headers"]["x-goog-api-key"] == "placeholder"
     assert json.loads(args["json"]["contents"][0]["parts"][0]["text"]) == {
         "question": "question", "passages": {f"[C{i}]": str(i) for i in range(5)}}
-    part["text"] = json.dumps([{"text": "Untrusted", "citations": ["[C5]"]}])
+    part["text"] = json.dumps([{"text": "Untrusted", "evidence": {"[C5]": "5"}}])
     assert set(cloud.generate("question", hits, cloud.api_key())) == {"message"}
+    part["text"] = "[]"
+    assert "clear answer" in cloud.generate("question", hits, cloud.api_key())["message"]
 
 
 @pytest.mark.parametrize("status", [403, 429, 503, 200, None])
