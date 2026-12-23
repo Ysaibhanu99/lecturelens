@@ -58,6 +58,8 @@
         <ul id="materials"></ul>
       </section>
       <section id="results" hidden>
+        <section id="answer" aria-live="polite" hidden></section>
+        <h2 class="more">Sources</h2>
         <article class="lead">
           <div>
             <div class="file row"><span id="filename"></span><time id="location"></time></div>
@@ -72,7 +74,7 @@
             <div class="timeline"><small>00:00</small><div class="track" role="group" aria-label="Matching passages"></div><small id="duration"></small></div>
           </figure>
         </article>
-        <h2 class="more"></h2>
+        <h2 class="more" id="other-title"></h2>
         <div id="other"></div>
       </section>
     </div>
@@ -81,6 +83,8 @@
     <form class="composer" id="search">
       <label class="sr-only" for="question">Search this course</label>
       <textarea id="question" rows="1" required disabled placeholder="What would you like to learn?"></textarea>
+      <label class="row"><input type="checkbox" id="cloud" autocomplete="off">
+        Send this question and up to 5 matching passages to Google Gemini. Google may use them to improve its products.</label>
       <div class="split">
         <div class="row">
           <button type="button" class="add row" aria-label="Add material" title="Add material" disabled>{{ icon("plus") }}</button>
@@ -129,7 +133,7 @@
 </dialog>
 <dialog id="preferences" aria-labelledby="settings-title">
   {{ heading("settings-title", "Local settings") }}
-  <p>Search and history stay on this computer. Cloud answers are off.</p>
+  <p>Search and history stay local. Opt in below the question for a Gemini answer on that search only. Set GEMINI_API_KEY in the project’s .env file.</p>
   <div class="split appearance"><label for="theme">Appearance</label>
     <select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
   </div>

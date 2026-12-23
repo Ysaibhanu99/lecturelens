@@ -18,6 +18,7 @@ from core.db import repo
 from core.ingest.importer import IndexingError, submit_rebuild, submit_upload
 from core.ingest.pdf_text import page_image
 from core.ingest.video import FORMATS
+from core.llm import cloud
 from core.search import SearchSetupError, embed, gate, pipeline
 from core.settings import DATABASE, import_settings, search_settings
 
@@ -70,12 +71,14 @@ def _media_path(db: sqlite3.Connection, source_id: int) -> Path:
     return path
 
 
-def _search(database: Path, course_id: int, question: str, allow_preview: bool) -> tuple[dict, int]:
+def _search(database: Path, course_id: int, question: str, allow_preview: bool,
+            use_cloud: bool) -> tuple[dict, int]:
     outcome = "found"
+    key = cloud.api_key() if use_cloud else ""
     try:
         with closing(repo.connect(database)) as db:
             try:
-                hits = pipeline.search(db, course_id, question, "reranked")
+                hits = pipeline.search(db, course_id, question, "reranked", bool(key))
             except gate.CalibrationRequired:
                 if not allow_preview:
                     raise
@@ -97,7 +100,10 @@ def _search(database: Path, course_id: int, question: str, allow_preview: bool) 
                             source_type=passage.source_type, snippet=passage.text,
                             start_sec=passage.start_sec, end_sec=passage.end_sec,
                             page_no=passage.page_no))
-    return {"outcome": outcome, "results": results}, 200
+    result = {"outcome": outcome, "results": results}
+    if use_cloud and outcome == "found":
+        result.update(cloud.generate(question, results, key))
+    return result, 200
 
 
 def create_app(database: Path = DATABASE) -> Flask:
@@ -363,6 +369,9 @@ def create_app(database: Path = DATABASE) -> Flask:
         data = _body()
         course_id, question = data.get("course_id"), data.get("question")
         allow_preview = data.get("allow_preview", False)
+        use_cloud = data.get("use_cloud", False)
+        if not isinstance(use_cloud, bool):
+            abort(400, "use_cloud must be a boolean.")
         if not isinstance(allow_preview, bool):
             abort(400, "allow_preview must be a boolean.")
         if not _text(question) or len(question) > 500:
@@ -374,7 +383,7 @@ def create_app(database: Path = DATABASE) -> Flask:
             if len(jobs) == 8:
                 jobs.pop(next(iter(jobs)))
             job_id = uuid4().hex
-            job = worker.submit(_search, database, course_id, question, allow_preview)
+            job = worker.submit(_search, database, course_id, question, allow_preview, use_cloud)
             jobs[job_id] = course_id, monotonic(), job
         return {"job_id": job_id}, 202, {"Location": url_for("search_result", job_id=job_id)}
 

@@ -2,7 +2,11 @@
 
 LectureLens is a Windows study tool in development. Search a course's recorded lectures and text PDFs in plain English to find a video timestamp or PDF page. If the course has no strong match, the response is “This wasn't covered in your material.”
 
-**Phase 3 — Windows desktop workspace.** The desktop and browser share the same local Flask API and course library. The current app returns cited passages. Phase 4 requires an LLM to generate every answer from those sources, locally by default. Cloud processing remains opt-in.
+**Day 10 — Optional Gemini answers.** The desktop and browser share the same local Flask API and course library. Search returns passages by default. Local answer generation is deferred. Ollama still provides embeddings.
+
+For a generated answer, put a plain `GEMINI_API_KEY=...` line in the ignored project `.env` file. A process environment variable of the same name takes precedence. Check the Gemini box below the question for each search. A calibrated match sends the question and up to five labelled passages to Gemini 3.1 Flash-Lite. Google may use free-tier submissions to improve products. Keep sensitive material local.
+
+Select a numbered citation to open the page or timestamp. LectureLens checks that every claim cites a supplied passage ID. Check the source to confirm the claim itself. Missing credentials, invalid replies, timeouts and quota errors leave Sources available. Previews and declined searches never call Gemini.
 
 The [Page Turn logo kit](docs/LectureLens-Page-Turn.zip) includes the vector artwork, screen and print exports, icons and a one-page usage guide. The app loads its icons locally from [ui/static/brand](ui/static/brand).
 
@@ -56,8 +60,8 @@ Open [LectureLens](http://127.0.0.1:5000/) in Edge. The server listens only on `
 | GET `/api/status?course_id=1` | | Ollama availability, index and calibration status and course storage in bytes |
 | GET `/api/courses/1/history` | | Up to eight recent distinct questions for the selected course |
 | GET `/api/settings` | | Configured local model names |
-| POST `/api/search` | `{"course_id":1,"question":"What is ValueError?"}` | 202 with `job_id` and a `Location` header |
-| GET `/api/search/{job_id}` | | 202 while running, then 200 with `outcome` and `results` |
+| POST `/api/search` | `{"course_id":1,"question":"What is ValueError?","use_cloud":false}` | 202 with `job_id` and a `Location` header. Set `use_cloud` to true only with consent for this question. |
+| GET `/api/search/{job_id}` | | 202 while running, then 200 with `outcome` and `results`. Gemini adds an `answer` array of claims with `text` and `citations` or a failure `message`. |
 
 The workspace sends `"allow_preview": true` on search. With missing or outdated calibration this returns `outcome: "preview"` without a found or not-found decision. Other clients default to requiring calibration. A ready source has stored chunks. Wait for the upload job to finish before searching. [CLI imports](#import-a-course) still use a separate [index command](#search-an-imported-course) after the batch.
 

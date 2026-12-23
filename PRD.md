@@ -332,7 +332,7 @@ Order rules: do not start P4 before P2 has real numbers, and do not start P5 bef
 | A-04 | Reranker: start with the small MiniLM model, then compare with bge-reranker-base. The abstract names BGE, so update the abstract if MiniLM is what ships | Open |
 | A-05 | Chunk size, overlap and retrieval depth are starting values to tune in P2 on the evaluation set | Open |
 | A-06 | Effort estimates assume one active developer, although the abstract lists eight team members | Noted |
-| A-07 | The cloud provider is not chosen; the code uses one provider-agnostic function | Open |
+| A-07 | Day 10 uses Gemini 3.1 Flash-Lite with per-search consent. Local generation in FR-27 is deferred. | Decided |
 | A-08 | Verified a citation jump to page 3 of a four-page test PDF in Windows WebView2 | Verified |
 
 ## 14. Definition of Done

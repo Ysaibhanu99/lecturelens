@@ -151,7 +151,8 @@ def displayed(hybrid: list[Candidate], ranked: list[Candidate], cutoff: float | 
     return shown
 
 
-def search(db: sqlite3.Connection, course_id: int, question: str, mode: str) -> list[Candidate]:
+def search(db: sqlite3.Connection, course_id: int, question: str, mode: str,
+           use_cloud: bool = False) -> list[Candidate]:
     """Log only final reranked outcomes. Other modes preview raw candidates."""
     if not question.strip() or len(question) > 500:
         raise ValueError("Question must contain 1 to 500 characters")
@@ -207,5 +208,5 @@ def search(db: sqlite3.Connection, course_id: int, question: str, mode: str) -> 
         best = ranked[0].score if ranked else None
         repo.log_search(db, course_id, question, best, settings.embedding_model,
                         settings.reranker_model, cutoff,
-                        [(c.passage.chunk_id, c.score) for c in results])
+                        [(c.passage.chunk_id, c.score) for c in results], use_cloud)
         return results

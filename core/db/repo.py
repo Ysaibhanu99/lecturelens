@@ -57,15 +57,15 @@ def connect(path: Path) -> sqlite3.Connection:
 
 def log_search(db: sqlite3.Connection, course_id: int, question: str, best: float | None,
                embedding: str, reranker: str, threshold: float,
-               results: list[tuple[int, float]]) -> None:
+               results: list[tuple[int, float]], use_cloud: bool = False) -> None:
     """Commit a decision and its displayed chunk IDs together."""
     with db:
         search_id = db.execute(
             """INSERT INTO search_log(course_id, query_text, top_score, outcome,
-                                      embedding_model, reranker_model, threshold)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                                      embedding_model, reranker_model, threshold, cloud_used)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
             (course_id, question, best, "found" if results else "not_found",
-             embedding, reranker, threshold),
+             embedding, reranker, threshold, use_cloud and bool(results)),
         ).lastrowid
         db.executemany(
             "INSERT INTO search_results(search_id, chunk_id, rank, score) VALUES (?, ?, ?, ?)",

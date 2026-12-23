@@ -14,7 +14,8 @@ from core.search import embed, gate, pipeline, rerank
 
 
 @pytest.fixture
-def client(tmp_path):
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "placeholder")
     return api.create_app(tmp_path / "test.db").test_client()
 
 
@@ -132,7 +133,9 @@ def test_background_upload_duplicate_and_validation(client, course, monkeypatch)
     assert not result.json["calibrated"]  # All probe scores tied, so preview is safer.
     source = result.json["source_id"]
     assert pipeline.search(course, 1, "lecture", "keyword")[0].passage.source_id == source
-    preview = client.post("/api/search", json=dict(course_id=1, question="lecture", allow_preview=True))
+    monkeypatch.setattr(api.cloud, "generate", lambda *_: pytest.fail("preview sent to cloud"))
+    preview = client.post("/api/search", json=dict(course_id=1, question="lecture",
+                                                  allow_preview=True, use_cloud=True))
     hits = finish(client, preview.location).json
     assert hits["outcome"] == "preview" and hits["results"][0]["source_id"] == source
     assert course.execute("SELECT count(*) FROM search_log").fetchone() == (0,)
@@ -353,6 +356,7 @@ def test_material_removal_restores_files_on_lock_error(client, course, monkeypat
 def test_bad_requests_never_search(client, course):
     url = "/api/search"
     assert client.post(url, data="{", content_type="application/json").status_code == 400
+    assert client.post(url, json=dict(course_id=1, question="x", use_cloud="false")).status_code == 400
     assert client.post(url, json=dict(course_id=1, question="x", allow_preview="false")).status_code == 400
     for question in (None, 5, [], " ", "x" * 501, "\0"):
         assert client.post(url, json=dict(course_id=1, question=question)).status_code == 400
@@ -364,6 +368,7 @@ def test_bad_requests_never_search(client, course):
 
 
 def test_search_citations_decline_and_single_log_per_job(client, course, monkeypatch):
+    monkeypatch.setattr(api.cloud, "generate", lambda *_: pytest.fail("unexpected cloud request"))
     monkeypatch.setattr(embed, "model_digest", lambda settings: "local")
     monkeypatch.setattr(embed, "embed", lambda texts, settings:
                         np.ones((len(texts), settings.dimensions), dtype="float32"))
@@ -394,10 +399,20 @@ def test_search_citations_decline_and_single_log_per_job(client, course, monkeyp
                          source_type="video", page_no=None, start_sec=3.2, end_sec=35.5,
                          snippet="integer conversion")
     assert client.get(url).json == response.json
-    assert finish(client, submit(client, "x" * 500)).json == {
+    decline = client.post("/api/search", json=dict(course_id=1, question="x" * 500, use_cloud=True))
+    assert finish(client, decline.location).json == {
         "outcome": "not_found", "results": [], "message": "This wasn't covered in your material."}
     assert course.execute("SELECT outcome FROM search_log ORDER BY search_id").fetchall() == [
         ("found",), ("not_found",)]
+    monkeypatch.setattr(api.cloud, "generate", lambda q, hits, key: {"message": "Answer unavailable."})
+    job = client.post("/api/search", json=dict(course_id=1, question="number", use_cloud=True))
+    fallback = finish(client, job.location).json
+    assert fallback == {**response.json, "message": "Answer unavailable."}
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    job = client.post("/api/search", json=dict(course_id=1, question="number", use_cloud=True))
+    finish(client, job.location)
+    assert course.execute("SELECT cloud_used FROM search_log ORDER BY search_id").fetchall() == [
+        (0,), (0,), (1,), (0,)]
 
 
 def test_busy_worker_does_not_block_requests_or_expose_errors(client, course, monkeypatch):

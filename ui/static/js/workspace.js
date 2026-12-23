@@ -34,6 +34,7 @@ function reset(title, meta = "") {
   $("#meta").textContent = meta;
   status();
   $("#results").hidden = $("#library").hidden = true;
+  $("#cloud").checked = false;
   preview.onerror = null;
   preview.removeAttribute("src");
   preview.load();
@@ -312,7 +313,29 @@ function excerpt(hit, hits) {
   return passage.slice(0, end > 100 ? end : 196) + "…";
 }
 
-function displayResults(hits) {
+function displayResults(hits, claims) {
+  const answer = $("#answer");
+  answer.replaceChildren();
+  answer.hidden = !claims;
+  if (claims) {
+    const heading = document.createElement("h2");
+    heading.className = "more";
+    heading.textContent = "Gemini answer";
+    answer.append(heading);
+    for (const claim of claims) {
+      answer.append(claim.text);
+      for (const label of claim.citations) {
+        const hit = hits.find(item => "[C" + item.chunk_id + "]" === label);
+        const link = document.createElement("button");
+        link.textContent = "[" + hit.rank + "]";
+        link.title = hit.file_name + " · " + locationText(hit);
+        link.setAttribute("aria-label", "Open source " + hit.rank + ", " + link.title);
+        link.onclick = () => openMedia(hit, hits);
+        answer.append(" ", link);
+      }
+      answer.append(" ");
+    }
+  }
   const first = hits[0];
   const sameSource = hits.filter(hit => hit.source_id === first.source_id);
   const sources = new Set(hits.map(hit => hit.source_id)).size;
@@ -353,8 +376,8 @@ function displayResults(hits) {
       }
     }
   }
-  $(".more").hidden = hits.length === 1;
-  $(".more").textContent = sources !== 1 ? "Other passages" :
+  $("#other-title").hidden = hits.length === 1;
+  $("#other-title").textContent = sources !== 1 ? "Other passages" :
     (pdf ? "Elsewhere in this PDF" : "Elsewhere in this lecture");
   $("#other").replaceChildren();
   for (const hit of hits.slice(1)) {
@@ -380,12 +403,14 @@ $("#search").onsubmit = async event => {
   if ($(".send").disabled) return;
   const course = current;
   const text = question.value.trim();
+  const useCloud = $("#cloud").checked;
   searching = true;
   updateSearch();
   reset(text);
-  status("Searching your course…");
+  status(useCloud ? "Searching your course and requesting a Gemini answer…" : "Searching your course…");
   try {
-    let result = await api("/api/search", {course_id: course.id, question: text, allow_preview: true});
+    let result = await api("/api/search", {course_id: course.id, question: text,
+      allow_preview: true, use_cloud: useCloud});
     while (result.job_id) {
       await pause(250);
       result = await api("/api/search/" + result.job_id);
@@ -394,7 +419,7 @@ $("#search").onsubmit = async event => {
     const isPreview = result.outcome === "preview";
     status(isPreview ? "Search preview · Calibration is incomplete. Check the suggested passages." :
       result.message);
-    if (result.results.length) displayResults(result.results);
+    if (result.results.length) displayResults(result.results, result.answer);
     if (!isPreview) {
       course.questions = [text, ...course.questions.filter(q => q !== text)].slice(0, 8);
       historyList(course.questions);
