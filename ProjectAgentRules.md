@@ -55,6 +55,8 @@ lecturelens/
   LectureLens.pyw         # Windows launcher using the project venv
   docs/database.md        # schema history
   docs/day-08.md          # local workspace and automatic calibration
+  docs/day-09.md          # Windows desktop, citation navigation and search repair
+  docs/day-10.md          # opt-in Gemini answers and live checks
   docs/LectureLens-Page-Turn.zip  # logo kit and usage guide
   local-only/             # ignored experiments, reports and sample materials
   app/                    # Flask app and routes
