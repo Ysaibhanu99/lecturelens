@@ -24,7 +24,7 @@ def accepts(best: float | None, threshold: float) -> bool:
 def calibration_key(settings: SearchSettings, version: str, manifest: dict) -> dict:
     """Invalidate the threshold when the corpus, model, retrieval settings or decision rule change."""
     return {"reranker": settings.reranker_model, "revision": version,
-            "preprocessing": "split_identifiers", "decision": "pdf_exact_identifier_v1",
+            "preprocessing": "split_identifiers", "decision": "structured_evidence_v3",
             "index": manifest, "retrieval_depth": settings.retrieval_depth,
             "rrf_k": settings.rrf_k, "rerank_depth": settings.rerank_depth}
 

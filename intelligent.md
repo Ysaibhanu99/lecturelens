@@ -3,14 +3,14 @@
 ## Day 15 — Retrieval accuracy and answer quality
 
 - [x] Investigate irrelevant PDF citations while preserving split pages, exact identifiers and multi-page answers (synthetic regressions and real ONNX comparison complete).
-- [ ] Improve video passage selection and verify timestamps against labelled intervals.
-- [ ] Investigate unsupported PDF questions and near-misses. Compare automatic and labelled calibration and track not-found accuracy and false declines together.
+- [x] Improve video passage selection and verify timestamps against labelled intervals.
+- [x] Investigate unsupported PDF questions and near-misses. Compare automatic and labelled calibration and track not-found accuracy and false declines together.
 - [x] Check keyword and identifier matching, irrelevant secondary citations and evidence spanning multiple pages or timestamps (synthetic regression checks).
 - [ ] Test whether each cited passage supports the claim. Check misleading questions, conflicting evidence and instructions embedded in documents.
 - [x] Review complex bugs recorded during the [normal-model tasks](normal.md). No unresolved complex bug was handed off from Day 14; added retrieval and citation regressions.
 - [x] Compare retrieval changes against the optimized ONNX baseline. Label all tuning runs as development results.
 
-The [Day 15 development report](docs/day-15.md) records both real ONNX runs and five reviewed synthetic Gemini cases. Video ranking, unsupported PDF matches and wider claim verification remain open.
+The [Day 15 development report](docs/day-15.md) records two sequential comparisons with automatic and labelled thresholds. The development sets recovered all labelled locations within five results. Independent first-result accuracy, secondary citation quality and broader grounding checks remain open.
 
 ## Day 16 — Credential security and authentication decision
 

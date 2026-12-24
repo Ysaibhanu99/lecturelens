@@ -3,6 +3,8 @@
 from collections.abc import Callable
 from hashlib import sha256
 import json
+import keyword
+import re
 from pathlib import Path
 import sqlite3
 from tempfile import NamedTemporaryFile
@@ -95,10 +97,69 @@ def index_status(db: sqlite3.Connection, course_id: int, digest: str | None) -> 
     return info
 
 
+def table_lookup(question: str, candidates: list[Candidate]) -> list[tuple[Candidate, str]] | None:
+    """Focus a dense numeric table lookup on the requested record and its values."""
+    if not candidates or any(c.passage.page_no is None for c in candidates):
+        return None
+    # A short heading can rank above its data rows. Require a majority of numeric chunks.
+    rows = [bm25.tokenize(c.passage.text) for c in candidates]
+    dense = sum(len(row) >= 40 and sum(w.isdigit() for w in row) >= len(row) / 4 for row in rows)
+    if dense <= len(rows) / 2:
+        return None
+    # A row label alone cannot establish a missing measurement or event.
+    names = re.findall(r"\b[A-Z][a-z]+(?: [A-Z][a-z]+)+\b", question)
+    field = re.match(r"how (?:many|much) (\w+)|who (\w+) (?:the|a|an)\b", question.strip(), re.I)
+    if not field and not names:
+        field = re.match(r"what (?:is|are) the ([\w -]+?) (?:of|for)\b", question.strip(), re.I)
+    if field:
+        requested = set(bm25.tokenize(field[1] or field[2])) - {"is", "are", "was", "were"}
+        stems = {t.removesuffix("s") for t in requested}
+        if stems and not any(token.removesuffix("s") in stems for row in rows for token in row):
+            return []
+    if len(names) != 1 or re.search(r"\b(compare|versus|and|or)\b", question, re.I):
+        return None
+    matches = []
+    pattern = re.compile(r"\b" + re.escape(names[0]) + r"\b", re.I)
+    for c in candidates:
+        match = pattern.search(c.passage.text)
+        if match:
+            # shortcut: flattened rows lack cell boundaries, retain nearby values until layout extraction.
+            matches.append((c, c.passage.text[max(0, match.start() - 40):match.end() + 120]))
+    return matches if len(matches) == 1 else None
+
+
+def transcript_supports(question: str, candidates: list[Candidate]) -> bool:
+    # Spoken identifiers keep their word order. A keyword in ordinary speech
+    # needs nearby syntax evidence when the question explicitly asks about code.
+    identifiers = re.findall(r"\b[A-Z][a-z]+(?:[A-Z][a-z]+)+\b", question)
+    constructs = re.findall(r"\b(\w+) (block|statement|clause|keyword)\b", question.casefold())
+    required = [(word, kind) for word, kind in constructs if keyword.iskeyword(word)]
+    if not identifiers and not required:
+        return True
+    tokens = [bm25.tokenize(c.passage.text) for c in candidates]
+    for identifier in identifiers:
+        phrase = " ".join(bm25.tokenize(identifier))
+        if not any(f" {phrase} " in f" {' '.join(row)} " for row in tokens):
+            return False
+    for word, kind in required:
+        if any(kind in row for row in tokens) and not any(word in row and kind in row for row in tokens):
+            return False
+    return True
+
+
 def rerank_candidates(question: str, candidates: list[Candidate], model: str,
                       version: str) -> list[Candidate]:
-    """Keep the full ranked list for evaluating the gate before display limits."""
-    scores = rerank.ranked_scores(question, [c.passage.text for c in candidates], model, version)
+    """Score eligible evidence while retaining the original passage for citations."""
+    if (candidates and all(c.passage.page_no is None for c in candidates)
+            and not transcript_supports(question, candidates)):
+        return []
+    lookup = table_lookup(question, candidates)
+    if lookup is not None:
+        candidates = [c for c, _ in lookup]
+        texts = [text for _, text in lookup]
+    else:
+        texts = [c.passage.text for c in candidates]
+    scores = rerank.ranked_scores(question, texts, model, version)
     return [Candidate(rank, score, candidates[i].passage)
             for rank, (i, score) in enumerate(scores, 1)]
 
@@ -150,6 +211,26 @@ def decision_score(ranked: list[Candidate], question: str) -> float | None:
     return eligible[0].score if eligible else None
 
 
+def lecture_context(question: str, ranked: list[Candidate], terms: set[str]) -> Candidate | None:
+    """Find a second explanation or recommendation in the same lecture."""
+    if re.match(r"why\b", question, re.I):
+        cue = r"\b(explanation|explains?|reason|due to|caused by)\b"
+    elif re.match(r"should\b", question, re.I):
+        cue = r"\b(necessary|recommend\w*|best practice|advice|avoid)\b"
+    else:
+        return None
+    first = ranked[0].passage
+    anchors = {t for t in terms.intersection(bm25.tokenize(first.text)) if len(t) > 1}
+    if not anchors:
+        return None
+    for candidate in ranked[1:]:
+        p = candidate.passage
+        if (p.source_id == first.source_id and location(p) != location(first)
+                and re.search(cue, p.text, re.I) and anchors.intersection(bm25.tokenize(p.text))):
+            return candidate
+    return None
+
+
 def displayed(hybrid: list[Candidate], ranked: list[Candidate], cutoff: float | None,
               limit: int, question: str = "") -> list[Candidate]:
     """Select corroborated pages. Only unlogged workspace previews omit the gate."""
@@ -170,9 +251,25 @@ def displayed(hybrid: list[Candidate], ranked: list[Candidate], cutoff: float | 
     disagree = location(first) != location(hybrid[0].passage)
     supported = {location(c.passage) for c in distinct_locations(hybrid, limit)}
     shown = ranked[:1]
+    if disagree and first.page_no is None and limit > 1:
+        # Only an accepted primary hit can bring in complementary lecture context.
+        context = lecture_context(question, ranked, terms)
+        if context:
+            # A single request with an explicit explanation needs no further examples.
+            if not compound:
+                return [shown[0], context._replace(rank=2)]
+            shown.append(context._replace(rank=2))
+    # Distinguish group numbers from unrelated numeric columns in flattened tables.
+    numbers = {t for t in terms if t.isdigit()}
+    if len(numbers) == 1 and first.page_no is not None and not compound:
+        group = re.compile(r"\b" + next(iter(numbers)) + r"\s+[A-Za-z]+\d+\b")
+        if group.search(first.text):
+            supported &= {location(c.passage) for c in ranked if group.search(c.passage.text)}
     for candidate in distinct_locations(ranked, limit)[1:]:
         p = candidate.passage
-        if location(p) not in supported:
+        if len(shown) == limit:
+            break
+        if location(p) not in supported or any(location(h.passage) == location(p) for h in shown):
             continue
         # Preserve the hybrid winner when both rankings place it in the same lecture's top five.
         alternate = (p.page_no is None and p.source_id == first.source_id

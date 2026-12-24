@@ -303,6 +303,90 @@ def test_pdf_secondary_citations_need_subject_evidence(course):
     assert shown == hits[:1]
 
 
+def test_table_lookup_uses_local_values_and_preserves_original_citation(course, monkeypatch):
+    from core.search.pipeline import rerank_candidates
+
+    _, pdf = repo.passages(course, 1)
+    rows = ["001 04 2024 Red Tools 16 " * 15, "002 05 2025 Green Tools 42 " * 15 + "Ada Lovelace 72"]
+    hits = [Candidate(i, 4-i, pdf._replace(chunk_id=i, page_no=i, text=t))
+            for i, t in enumerate(rows, 1)]
+
+    def score(question, texts, model, version):
+        assert len(texts) == 1 and texts[0].endswith("Ada Lovelace 72")
+        assert len(texts[0]) < len(rows[1])
+        return [(0, 3.0)]
+
+    monkeypatch.setattr(rerank, "ranked_scores", score)
+    ranked = rerank_candidates("What is the score for Ada Lovelace?", hits, "model", "rev")
+    assert ranked == [Candidate(1, 3.0, hits[1].passage)]
+
+
+def test_numeric_table_needs_requested_measure_and_preserves_comparisons(course):
+    from core.search.pipeline import table_lookup
+
+    video, pdf = repo.passages(course, 1)
+    hits = [Candidate(1, 3, pdf._replace(text="10 20 30 40 Sales Units " * 10 + "Ada Lovelace 20"))]
+    assert table_lookup("How many awards did Ada Lovelace receive?", hits) == []
+    assert table_lookup("How many units were sold?", hits) is None
+    assert table_lookup("Who is the manager?", hits) is None
+    assert table_lookup("Compare Ada Lovelace and Grace Hopper", hits) is None
+    assert table_lookup("Find Ada Lovelace", hits * 2) is None
+    assert table_lookup("Find Ada Lovelace", hits + [Candidate(2, 2, video)]) is None
+    assert table_lookup("How many awards did Ada Lovelace receive?", [Candidate(1, 3, pdf)]) is None
+
+
+def test_missing_table_field_cannot_borrow_a_subject_score(course):
+    from core.search.pipeline import table_lookup
+
+    _, pdf = repo.passages(course, 1)
+    row = Candidate(1, 5, pdf._replace(text="Inventory costs in March " + "10 11 12 Units " * 15))
+    heading = Candidate(2, 4, pdf._replace(text="Inventory by month"))
+    assert table_lookup("What is the location of the inventory?", [heading, row, row]) == []
+    assert table_lookup("What is the location of the inventory?", [heading]) is None
+    assert table_lookup("What is the cost of the inventory?", [row]) is None
+    assert table_lookup("What is the total cost for March?", [row]) is None
+
+
+def test_transcript_identifier_matches_spoken_words_and_rejects_a_partial(course, monkeypatch):
+    from core.search.pipeline import rerank_candidates
+
+    video, _ = repo.passages(course, 1)
+    hit = Candidate(1, 7, video._replace(text="The file error indicates an unreadable record."))
+    monkeypatch.setattr(rerank, "ranked_scores", lambda q, texts, m, v: [(0, 7)])
+    assert rerank_candidates("What causes FileError?", [hit], "m", "v") == [hit]
+    assert rerank_candidates("What causes FileAccessError?", [hit], "m", "v") == []
+    assert rerank_candidates("How do I read a record?", [hit], "m", "v") == [hit]
+    spoken = hit._replace(passage=video._replace(text="If the first block fails, retry."))
+    unrelated = hit._replace(passage=video._replace(text="This is finally ready."))
+    assert rerank_candidates("How do I use a finally block?", [spoken, unrelated], "m", "v") == []
+    assert rerank_candidates("How do I use an if block?", [spoken], "m", "v") == [spoken]
+
+
+def test_numeric_group_rejects_unrelated_column_on_other_page(course):
+    _, pdf = repo.passages(course, 1)
+    rows = ["12 G7 tools", "15 G8 tools 12", "12 G9 tools"]
+    hits = [Candidate(i, 6-i, pdf._replace(chunk_id=i, page_no=i, text=t))
+            for i, t in enumerate(rows, 1)]
+    assert [h.passage.page_no for h in displayed(hits, hits, 2, 5, "Which tools in group 12?")] == [1, 3]
+
+
+def test_lecture_context_stays_in_source_and_respects_primary_gate(course):
+    video, _ = repo.passages(course, 1)
+    hits = [Candidate(i, 8-i, video._replace(chunk_id=i, text=text, start_sec=i*30, end_sec=i*30+40))
+            for i, text in enumerate(["Buffers store bytes", "The reason for queues", "Temporary storage",
+                                      "The reason buffers fill is slow output"], 1)]
+    other = hits[-1]._replace(passage=hits[-1].passage._replace(source_id=99))
+    ranked = hits[:3] + [other, hits[-1]]
+    query = "Why do buffers fill?"
+    assert displayed(hits[::-1], ranked, 8, 2, query) == []
+    assert displayed(hits[::-1], ranked, 6, 1, query) == hits[:1]
+    shown = displayed(hits[::-1], ranked, 6, 2, query)
+    assert shown == [hits[0], hits[-1]._replace(rank=2)]
+    assert displayed(hits, ranked, 6, 5, query) == hits[:1]
+    assert displayed(hits[::-1], ranked, 2, 5, query) == shown
+    assert displayed(hits[::-1], ranked, 6, 2, "Where are buffers?") == hits[:1]
+
+
 def test_pdf_comparison_can_span_separate_identifiers(course):
     _, pdf = repo.passages(course, 1)
     hits = [Candidate(i, 6-i, pdf._replace(chunk_id=i, page_no=i, text=text))
