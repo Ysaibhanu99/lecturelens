@@ -1,15 +1,15 @@
-# Handoff — 2026-12-23
+# Handoff — 2026-12-24
 
-Goal: finish Day 13 desktop polish, first-run/Settings and import/storage items from `normal.md`.
+Goal: finish Day 14 testing and project documentation from `normal.md`.
 
 Verified state:
-- Import jobs return structured steps (`pending`/`active`/`done`), `completed`, `total`, stage and overall progress. The UI no longer parses percentages from messages and keeps a task panel on the dashboard.
-- `/api/setup` reports per-model readiness and bytes, free space and resume files. Setup checks disk space first; low-space links open Storage. Ready banner offers Go to workspace.
-- Settings has Help/About, Whisper model select via `PATCH /api/settings`, read-only embedding model, calibration help, storage breakdown, Open storage folder and confirmed cleanup that keeps originals and resume files.
-- Failed imports can retry from the stored original; scanned PDF and preview states give repair or text-layer steps; missing Gemini key errors link to AI Answers.
-- Keyboard shortcuts (`/`, Ctrl+K, PDF arrows) and dialog focus restoration are added. Installer artwork is in `installer/`.
-- `normal.md` Day 13 boxes are checked.
+- Day 14 checks done: 122 pytest tests, `node --check ui/static/js/workspace.js`, 16 isolated backend checks, desktop WebView2 workflow checks and supplementary browser checks passed.
+- Two UI fixes in `ui/static/js/workspace.js`: the removal flow now shows rebuild stages in the task panel, hides the stale repair warning and refreshes readiness; the first import hides the empty state and shows "Preparing material…".
+- Added `docs/architecture.md` (embedded ONNX and optional Gemini Mermaid diagram), `docs/college-project.md`, `docs/college-presentation.md` and `docs/day-14.md`.
+- Word and PowerPoint outputs plus demo screenshots are in `local-only/Documentation` (ignored).
+- `normal.md` Day 14 boxes are checked. `intelligent.md` is unchanged because no complex bug or accuracy issue was found.
+- No human question set was received; `eval/human_questions_template.csv` stays empty.
 
-Checks: `.venv/Scripts/python.exe -m pytest -q` passed 121 tests. `node --check ui/static/js/workspace.js` passed. UI was not viewed in a browser or desktop window.
+Checks: see the Day 14 report.
 
-Next: Day 14 testing and project documentation.
+Next: Day 15 retrieval accuracy and answer quality from `intelligent.md`.

@@ -48,20 +48,20 @@
 
 ## Day 14 — Testing and project documentation
 
-- [ ] Run the full regression suite and JavaScript syntax checks. Record failures with reproduction steps and expected and actual results.
-- [ ] Test fresh setup in temporary storage, including missing models, insufficient space, interrupted downloads, resume and retry.
-- [ ] Test video and PDF imports, duplicate uploads, scanned PDFs, failed import recovery and progress after closing the dialog.
-- [ ] Verify offline import, search, playback and index repair after setup. Check Gemini opt-in, missing credentials and quota fallback.
-- [ ] Verify PDF page navigation, video timestamps, switching matches and copying answers with references.
-- [ ] Test course and file deletion in a disposable library. Check cancellation, confirmation, locked files, recovery and preservation of originals.
-- [ ] Restart the app and verify saved preferences, selected course, history and model readiness.
-- [ ] Recheck keyboard navigation, accessibility, themes and responsiveness in the desktop window.
-- [ ] Capture demonstration screenshots using sample materials.
-- [ ] Update the architecture diagram to show embedded ONNX and optional Gemini.
-- [ ] Prepare the college project documentation and presentation.
-- [ ] Organize independent human-written questions when available. Keep the
+- [x] Run the full regression suite and JavaScript syntax checks. Record failures with reproduction steps and expected and actual results.
+- [x] Test fresh setup in temporary storage, including missing models, insufficient space, interrupted downloads, resume and retry.
+- [x] Test video and PDF imports, duplicate uploads, scanned PDFs, failed import recovery and progress after closing the dialog.
+- [x] Verify offline import, search, playback and index repair after setup. Check Gemini opt-in, missing credentials and quota fallback.
+- [x] Verify PDF page navigation, video timestamps, switching matches and copying answers with references.
+- [x] Test course and file deletion in a disposable library. Check cancellation, confirmation, locked files, recovery and preservation of originals.
+- [x] Restart the app and verify saved preferences, selected course, history and model readiness.
+- [x] Recheck keyboard navigation, accessibility, themes and responsiveness in the desktop window.
+- [x] Capture demonstration screenshots using sample materials.
+- [x] Update the architecture diagram to show embedded ONNX and optional Gemini.
+- [x] Prepare the college project documentation and presentation.
+- [x] Organize independent human-written questions when available. Keep the
       [blank template](eval/human_questions_template.csv) empty and completed sheets private.
-- [ ] Hand off complex bugs and accuracy issues to the [intelligent-model checklist](intelligent.md).
+- [x] Hand off complex bugs and accuracy issues to the [intelligent-model checklist](intelligent.md).
 
 ## After the authentication design is decided
 
@@ -70,5 +70,5 @@
 ## At the end of each day
 
 - [x] Save the Day 13 progress report as a .docx only in `local-only/Documentation`.
-- [ ] Save the Day 14 progress report as a .docx only in `local-only/Documentation`.
-- [ ] Run relevant checks, review staged files, commit, push and verify the remote commit.
+- [x] Save the Day 14 progress report as a .docx only in `local-only/Documentation`.
+- [x] Run relevant checks, review staged files, commit, push and verify the remote commit.

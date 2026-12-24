@@ -662,15 +662,27 @@ function confirmRemoval(source) {
         return;
       }
       await selectCourse(course.id);
+      if (current?.id !== course.id) return;
       const updated = current;
-      const report = message => { if (updated === current) status(message); };
-      report("Material removed. Updating search…");
+      $("#search-warning").hidden = true;
+      showTask(course.id);
+      taskMessage("task", "Material removed. Updating search…");
+      finishTask("task");
+      status();
       try {
-        const result = await waitForImport(job, job => { if (job.stage && updated === current) report(job.stage); });
-        report(result.empty ? "Material removed." : result.calibrated ? "Course ready. Ask a question below." :
+        const result = await waitForImport(job, job => {
+          if (job.stage && updated === current) renderTask("task", job);
+        });
+        taskMessage("task", result.empty ? "Material removed." : result.calibrated ?
+          "Course ready. Ask a question below." :
           "Search preview is available. Open Settings → Storage to repair search.");
+        finishTask("task");
+        if (updated === current) readiness(course.id).catch(() => {});
       } catch (error) {
-        if (current?.id === course.id) status(error.message, true);
+        if (current?.id === course.id) {
+          taskMessage("task", error.message, true);
+          finishTask("task");
+        }
       }
     });
 }
@@ -721,6 +733,10 @@ $("#upload-form").onsubmit = async event => {
   showTask(course.id);
   taskMessage("task", copying);
   finishTask("task");
+  if (course === current) {
+    $("#empty").hidden = true;
+    $("#connection").textContent = "Preparing material…";
+  }
   try {
     const job = await waitForImport(await api(url, body), job => {
       if (!job.stage) return;
@@ -875,6 +891,7 @@ async function repairSearch() {
   const message = $("#recovery");
   rebuilding = true;
   $("#rebuild").disabled = $("#repair-quick").disabled = true;
+  $("#search-warning").hidden = true;
   showTask(id);
   message.textContent = "Preparing search…";
   taskMessage("task", "Preparing search…");
