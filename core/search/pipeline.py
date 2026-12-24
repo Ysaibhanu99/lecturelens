@@ -103,61 +103,88 @@ def rerank_candidates(question: str, candidates: list[Candidate], model: str,
             for rank, (i, score) in enumerate(scores, 1)]
 
 
-def distinct_pages(candidates: list[Candidate], limit: int) -> list[Candidate]:
-    """Count a PDF page once even when it spans multiple chunks."""
+def location(p: repo.Passage) -> tuple:
+    return (p.source_id, p.page_no) if p.page_no is not None else (p.source_id, p.start_sec, p.end_sec)
+
+
+def distinct_locations(candidates: list[Candidate], limit: int) -> list[Candidate]:
+    """Count each PDF page or exact video interval once."""
     seen = set()
     shown = []
     for candidate in candidates:
-        p = candidate.passage
-        if p.page_no is not None:
-            page = (p.source_id, p.page_no)
-            if page in seen:
-                continue
-            seen.add(page)
+        place = location(candidate.passage)
+        if place in seen:
+            continue
+        seen.add(place)
         shown.append(candidate._replace(rank=len(shown) + 1))
         if len(shown) == limit:
             break
     return shown
 
 
+def identifier_matches(ranked: list[Candidate], question: str) -> list[Candidate] | None:
+    """For PDF lookups, prefer exact codes over a high-scoring partial match."""
+    if not ranked or ranked[0].passage.page_no is None:
+        return None
+    codes = {t for t in bm25.tokenize(question) if t.isalnum() and not t.isalpha() and not t.isdigit()}
+    # shortcut: enforce only a single letter-number label; multi-code and semantic formula questions
+    # use ordinary selection until evidence spanning codes can be calibrated separately.
+    if len(codes) != 1 or not next(iter(codes)).rstrip("0123456789").isalpha():
+        return None
+    exact = []
+    for c in ranked:
+        if c.passage.page_no is None:
+            continue
+        tokens = bm25.tokenize(c.passage.text)
+        # Allow identifiers written with a space between letters and digits, without prefix matches.
+        spaced = {a + b for a, b in zip(tokens, tokens[1:]) if a.isalpha() and b.isdigit()}
+        if codes <= set(tokens) | spaced:
+            exact.append(c)
+    return exact
+
+
+def decision_score(ranked: list[Candidate], question: str) -> float | None:
+    """Calibrate against the first eligible candidate, not an unrelated higher score."""
+    exact = identifier_matches(ranked, question)
+    eligible = ranked if exact is None else exact
+    return eligible[0].score if eligible else None
+
+
 def displayed(hybrid: list[Candidate], ranked: list[Candidate], cutoff: float | None,
               limit: int, question: str = "") -> list[Candidate]:
     """Select corroborated pages. Only unlogged workspace previews omit the gate."""
-    if not ranked or (cutoff is not None and not gate.accepts(ranked[0].score, cutoff)):
+    if not ranked:
+        return []
+    exact = identifier_matches(ranked, question)
+    if exact is not None:
+        return distinct_locations([c for c in exact if cutoff is None or gate.accepts(c.score, cutoff)], limit)
+    if cutoff is not None and not gate.accepts(ranked[0].score, cutoff):
         return []
     first = ranked[0].passage
-    if first.page_no is not None:
-        terms = set(bm25.tokenize(question))
-        leading_terms = terms.intersection(bm25.tokenize(first.text))
-        # Partial identifier matches can point at an entirely different table group.
-        codes = {t for t in terms if t.isalnum() and not t.isalpha() and not t.isdigit()}
-        if codes:
-            exact = [c for c in ranked if c.passage.source_id == first.source_id
-                     and (cutoff is None or gate.accepts(c.score, cutoff))
-                     and codes.issubset(bm25.tokenize(c.passage.text))]
-            if exact:
-                return distinct_pages(exact, limit)
-
-    def location(p):
-        return (p.source_id, p.page_no) if p.page_no is not None else p.chunk_id
+    query_terms = set(bm25.tokenize(question))
+    terms = query_terms - set(("a an the is are was were be been do does did what which who where when why how "
+                               "can could should would will in on at to for of from with by it its as and or").split())
+    leading_terms = terms.intersection(bm25.tokenize(first.text)) if first.page_no is not None else set()
+    compound = bool(query_terms & {"and", "compare", "versus", "both", "difference"})
 
     disagree = location(first) != location(hybrid[0].passage)
-    supported = {location(c.passage) for c in distinct_pages(hybrid, limit)}
+    supported = {location(c.passage) for c in distinct_locations(hybrid, limit)}
     shown = ranked[:1]
-    for candidate in distinct_pages(ranked, limit)[1:]:
+    for candidate in distinct_locations(ranked, limit)[1:]:
         p = candidate.passage
         if location(p) not in supported:
             continue
         # Preserve the hybrid winner when both rankings place it in the same lecture's top five.
         alternate = (p.page_no is None and p.source_id == first.source_id
-                     and p.chunk_id == hybrid[0].passage.chunk_id)
+                     and location(p) == location(hybrid[0].passage))
         if not alternate and cutoff is not None and not gate.accepts(candidate.score, cutoff):
             continue
-        if p.page_no is not None and p.source_id == first.source_id:
-            # Keep continuations with equal coverage and pages contributing a new query term.
-            if terms.intersection(bm25.tokenize(p.text)) < leading_terms:
+        if p.page_no is not None and first.page_no is not None:
+            coverage = terms.intersection(bm25.tokenize(p.text))
+            if terms and (not coverage or coverage < leading_terms or
+                          (leading_terms and not coverage & leading_terms and not compound)):
                 continue
-        elif not disagree:
+        if (p.page_no is None or p.source_id != first.source_id) and not disagree:
             continue
         shown.append(candidate._replace(rank=len(shown) + 1))
     return shown
@@ -217,7 +244,7 @@ def search(db: sqlite3.Connection, course_id: int, question: str, mode: str,
         results = displayed(candidates, ranked, cutoff, settings.top_k, question)
         if mode == "preview":
             return results
-        best = ranked[0].score if ranked else None
+        best = decision_score(ranked, question)
         repo.log_search(db, course_id, question, best, settings.embedding_model,
                         settings.reranker_model, cutoff,
                         [(c.passage.chunk_id, c.score) for c in results], use_cloud)

@@ -15,7 +15,7 @@ from time import perf_counter
 
 from core.db import repo
 from core.search import bm25, embed, gate, rerank
-from core.search.pipeline import displayed, fingerprint, rerank_candidates, search
+from core.search.pipeline import decision_score, displayed, fingerprint, rerank_candidates, search
 from core.settings import DATABASE, search_settings
 from eval.metrics import citation_matches, first_hit, mrr, overlaps, summarize, threshold_sweep
 
@@ -156,7 +156,7 @@ def _measure(db: sqlite3.Connection, course_id: int, passages: list[repo.Passage
         version = rerank.revision(settings.reranker_model)
         manifest = {"course": course_id, "fingerprint": fingerprint(passages),
                     "model": settings.embedding_model, "digest": report["digest"]}
-        report.update(configuration="Day 6 development sweep, measured on calibration data",
+        report.update(configuration="Day 15 development sweep, measured on calibration data",
                       reranker=settings.reranker_model, revision=version, top_k=settings.top_k,
                       date=datetime.now(timezone.utc).isoformat(),
                       key=gate.calibration_key(settings, version, manifest))
@@ -173,9 +173,7 @@ def _measure(db: sqlite3.Connection, course_id: int, passages: list[repo.Passage
             if sweep:
                 ranked = rerank_candidates(row["question"], candidates, settings.reranker_model, version)
                 total_times.append(perf_counter() - start)
-                if not ranked:
-                    raise ValueError("No reranker candidates for calibration")
-                scores[row["id"]] = ranked[0].score
+                scores[row["id"]] = decision_score(ranked, row["question"])
                 if progress:
                     progress(len(scores), len(questions))
                 if row["answerable"] == "yes":
@@ -196,8 +194,10 @@ def _measure(db: sqlite3.Connection, course_id: int, passages: list[repo.Passage
         rows = threshold_sweep([scores[i] for i in reranked],
                                [s for i, s in scores.items() if i not in reranked])
         # Respect the PRD false-decline budget, then maximize unsupported questions declined.
-        chosen = max((r for r in rows if r["false_decline_rate"] <= 0.15),
-                     key=lambda r: (r["not_found_accuracy"], -r["false_decline_rate"]))
+        feasible = [r for r in rows if r["false_decline_rate"] <= 0.15]
+        if not feasible:
+            raise ValueError("No threshold meets the false-decline budget")
+        chosen = max(feasible, key=lambda r: (r["not_found_accuracy"], -r["false_decline_rate"]))
         cutoff = chosen["threshold"]
         declined = [i for i, s in scores.items() if not gate.accepts(s, cutoff)]
         shown = {q["id"]: first_hit(q, displayed(*candidates_by_id[q["id"]], cutoff,
@@ -247,15 +247,17 @@ def evaluate_all(db: sqlite3.Connection, course_id: int, path: Path) -> dict:
                 hybrid = ranked
                 ranked = rerank_candidates(question, hybrid, settings.reranker_model, version)
                 shown = displayed(hybrid, ranked, cutoff, settings.top_k, question)
+                best = decision_score(ranked, question)
             else:
                 shown = ranked[:5]
+                best = ranked[0].score if ranked else None
             timings.append(perf_counter() - started)
             answerable = row["answerable"] == "yes"
             details[row["id"]] = {
                 "answerable": answerable,
                 "ranked_ids": [c.passage.chunk_id for c in ranked],
                 "shown_ids": [c.passage.chunk_id for c in shown],
-                "best_score": ranked[0].score if ranked else None,
+                "best_score": best,
                 "candidate_hit": first_hit(row, ranked) if answerable else None,
                 "first_hit": first_hit(row, shown) if answerable else None,
                 "matches": sum(overlaps(row, c.passage) for c in shown) if answerable else 0,
@@ -270,7 +272,7 @@ def evaluate_all(db: sqlite3.Connection, course_id: int, path: Path) -> dict:
     positives = sum(q["answerable"] == "yes" for q in questions)
     draft = any("ai draft" in q["notes"].casefold() for q in questions)
     return {
-        "configuration": "Day 11 development A-D, D filters weaker PDF term coverage and retains same-lecture hybrid winner",
+        "configuration": "Day 15 development A-D, D uses exact PDF identifier decisions and filtered secondary citations",
         "course_id": course_id, "question_set": path.stem,
         "question_digest": sha256(json.dumps(questions, sort_keys=True).encode()).hexdigest(),
         "question_set_status": "AI-drafted development set" if draft else "Authorship unverified",
@@ -311,7 +313,7 @@ if __name__ == "__main__":
             result = (evaluate_all(connection, args.course, args.questions) if args.all
                       else preview(connection, args.course, args.questions, sweep=args.sweep))
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-        prefix = "day11-dev" if args.all else ("sweep" if args.sweep else "preview")
+        prefix = "day15-dev" if args.all else ("sweep" if args.sweep else "preview")
         output = Path(__file__).parent / "results" / f"{prefix}-{stamp}.json"
         output.parent.mkdir(exist_ok=True)
         with output.open("x", encoding="utf-8") as file:

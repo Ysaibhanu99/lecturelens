@@ -20,7 +20,9 @@ Lead with the direct answer. Define unfamiliar terms, compare like features, or 
 as appropriate. Use one short, distinct point per item, at most six. No markdown, brackets, invented
 source details or step numbers in the answer text. Preserve exact numbers and qualifications.
 Return a JSON array. Each item has text and an evidence object mapping each supporting passage label
-to a short, verbatim, contiguous quote that directly supports the point. Example format:
+to a short, verbatim, contiguous quote that directly supports the point. Each cited passage must
+support part of the point, including any negation or condition; do not cite merely related words.
+Example format:
 [{"text":"A supported sentence.","evidence":{"[C1]":"exact words from the passage"}}]"""
 
 

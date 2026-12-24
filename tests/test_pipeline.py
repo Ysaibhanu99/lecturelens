@@ -275,6 +275,87 @@ def test_pdf_exact_codes_keep_nonadjacent_pages_without_partial_matches(course):
     assert displayed(ranked, ranked, 10, 5, "B12") == []
 
 
+def test_exact_pdf_identifier_cannot_borrow_an_unrelated_score(course):
+    from core.search.pipeline import decision_score
+
+    _, pdf = repo.passages(course, 1)
+    wrong = Candidate(1, 9, pdf._replace(text="Group B120"))
+    exact = Candidate(2, 2, pdf._replace(source_id=9, chunk_id=9, text="Group B12"))
+    ranked = [wrong, exact]
+    assert decision_score(ranked, "B12") == 2
+    assert displayed(ranked, ranked, 3, 5, "B12") == []
+    assert displayed(ranked, ranked, 2, 5, "B12") == [exact._replace(rank=1)]
+    assert decision_score(ranked, "B121") is None
+    assert displayed(ranked, ranked, None, 5, "B121") == []
+    spaced = exact._replace(passage=exact.passage._replace(text="Group B 12"))
+    assert displayed([wrong, spaced], [wrong, spaced], 2, 5, "B12") == [spaced._replace(rank=1)]
+    assert displayed([wrong], [wrong], 2, 5, "What is 3D printing?") == [wrong]
+
+
+def test_pdf_secondary_citations_need_subject_evidence(course):
+    _, pdf = repo.passages(course, 1)
+    rows = ["Ada Lovelace entry", "the is what", "reserve price for another entry", "Ada Lovelace details"]
+    hits = [Candidate(i, 8-i, pdf._replace(chunk_id=i, page_no=i, text=text))
+            for i, text in enumerate(rows, 1)]
+    shown = displayed(hits, hits, 2, 5, "What is the reserve price for Ada Lovelace?")
+    assert [c.passage.page_no for c in shown] == [1, 4]
+    shown = displayed(hits, hits, 2, 5, "Which inventors are listed?")
+    assert shown == hits[:1]
+
+
+def test_pdf_comparison_can_span_separate_identifiers(course):
+    _, pdf = repo.passages(course, 1)
+    hits = [Candidate(i, 6-i, pdf._replace(chunk_id=i, page_no=i, text=text))
+            for i, text in enumerate(["Group A12", "Group B12"], 1)]
+    combined = Candidate(3, 1, pdf._replace(chunk_id=3, page_no=3, text="A12 and B12"))
+    assert displayed(hits + [combined], hits + [combined], 2, 5, "Compare A12 and B12") == hits
+
+
+def test_identifier_sweep_and_search_use_the_same_decision(course, tmp_path, monkeypatch):
+    from eval import run_eval
+
+    repo.save_chunks(course, 3, [Chunk("Group B120", page_no=1), Chunk("Group B12", page_no=2)], None, 2)
+    build_index(course, 1)
+    monkeypatch.setattr(rerank, "revision", lambda model: "v1")
+    def scores(question, texts, model, version):
+        if question.startswith("Where is "):
+            term = question.split()[2].casefold()
+            values = [3 if term in t.casefold().split() else -4 for t in texts]
+        elif question.startswith("Group "):
+            values = [9 if "B120" in t else 2 if "B12" in t else -4 for t in texts]
+        else:
+            values = [-4] * len(texts)
+        return sorted(enumerate(values), key=lambda c: -c[1])
+    monkeypatch.setattr(rerank, "ranked_scores", scores)
+    path = tmp_path / "codes.csv"
+    path.write_text("id,question,answerable,source,start_sec,end_sec,page,notes\n"
+                    "1,Group B12,yes,notes.pdf,,,2,\n"
+                    "2,Group B121,no,,,,,missing code\n", encoding="utf-8")
+    assert run_eval.auto_calibrate(course, 1)
+    automatic = run_eval.evaluate_all(course, 1, path)
+    assert automatic["calibration_set"] == "auto_terms_v1"
+    auto_result = automatic["results"]["D_reranked"]
+    assert auto_result["not_found_accuracy"] == 1 and auto_result["false_decline_rate"] == 0
+    report = run_eval.preview(course, 1, path, sweep=True)
+    assert report["threshold"] == 2 and report["top_scores"] == {"1": 2, "2": None}
+    assert report["not_found_accuracy"] == 1 and report["false_decline_rate"] == 0
+    run_eval.apply_calibration(course, report)
+    assert search(course, 1, "Group B12", "reranked")[0].passage.page_no == 2
+    assert search(course, 1, "Group B121", "reranked") == []
+    assert course.execute("SELECT top_score,outcome FROM search_log").fetchall() == [(2, "found"), (None, "not_found")]
+    labelled = run_eval.evaluate_all(course, 1, path)
+    assert labelled["calibration_set"] == "codes"
+    result = labelled["results"]["D_reranked"]
+    assert result["not_found_accuracy"] == 1 and result["false_decline_rate"] == 0
+    assert result["citation_accuracy"] == 1
+    assert result["details"]["2"]["best_score"] is None
+    path.write_text("id,question,answerable,source,start_sec,end_sec,page,notes\n"
+                    "1,Group B121,yes,notes.pdf,,,2,\n"
+                    "2,Group B120,no,,,,,unsupported\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="false-decline budget"):
+        run_eval.preview(course, 1, path, sweep=True)
+
+
 def test_disagreement_keeps_only_shared_alternatives_in_reranker_order(course):
     video, pdf = repo.passages(course, 1)
     other = pdf._replace(chunk_id=5, page_no=3)
@@ -308,8 +389,22 @@ def test_pdf_alternatives_keep_continuations_and_new_terms(course):
 
 def test_same_lecture_disagreement_keeps_hybrid_winner_but_drops_weak_extras(course):
     video, _ = repo.passages(course, 1)
-    ranked = [Candidate(i, score, video._replace(chunk_id=i)) for i, score in enumerate([5, 1, 0], 1)]
+    ranked = [Candidate(i, score, video._replace(chunk_id=i, start_sec=i*30, end_sec=i*30+45))
+              for i, score in enumerate([5, 1, 0], 1)]
     assert displayed(ranked[::-1], ranked, 3, 3) == [ranked[0], ranked[2]._replace(rank=2)]
+
+
+def test_video_selection_deduplicates_same_interval_but_keeps_distinct_evidence(course):
+    from core.search.pipeline import distinct_locations
+    from eval.metrics import overlaps
+
+    video, _ = repo.passages(course, 1)
+    first = Candidate(1, 7, video)
+    duplicate = Candidate(2, 6, video._replace(chunk_id=8))
+    later = Candidate(3, 5, video._replace(chunk_id=9, start_sec=85, end_sec=120))
+    shown = distinct_locations([first, duplicate, later], 5)
+    assert shown == [first, later._replace(rank=2)]
+    assert overlaps(dict(source=video.file_name, page="", start_sec=100, end_sec=110), shown[1].passage)
 
 
 def test_unrelated_questions_return_no_passages_or_cloud_calls(calibrated, monkeypatch):
@@ -396,3 +491,18 @@ def test_evaluation_empty_and_late_hits(calibrated, tmp_path, monkeypatch):
     assert all(r["mrr_at_5"] == r["hit_rate_at_5"] == 0 for r in rows.values())
     assert rows["D_reranked"]["citation_accuracy"] is None
     assert rows["D_reranked"]["details"]["1"]["best_score"] is None
+
+
+def test_old_decision_calibration_requires_repair(calibrated):
+    import json
+    from core.search import gate
+
+    key = "calibration:1"
+    saved = json.loads(calibrated.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()[0])
+    saved["key"].pop("decision")
+    with calibrated:
+        calibrated.execute("UPDATE settings SET value=? WHERE key=?", (json.dumps(saved), key))
+    with pytest.raises(gate.CalibrationRequired, match="stale"):
+        search(calibrated, 1, "number", "reranked")
+    assert search(calibrated, 1, "number", "preview")
+    assert not calibrated.execute("SELECT * FROM search_log").fetchall()

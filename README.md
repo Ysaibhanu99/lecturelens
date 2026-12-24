@@ -2,7 +2,7 @@
 
 LectureLens is a Windows study tool in development. Search a course's recorded lectures and text PDFs in plain English to find a video timestamp or PDF page. If the course has no strong match, the response is “This wasn't covered in your material.”
 
-**Day 11 — Evidence checks and answer copying.** The desktop and browser share the same local Flask API and course library. Search returns passages by default. Local answer generation is deferred. Local ONNX BGE-M3 provides embeddings after a one-time model setup.
+**Day 15 — Retrieval and evidence safeguards (development).** The desktop and browser share the same local Flask API and course library. Search returns passages by default. Local answer generation is deferred. Local ONNX BGE-M3 provides embeddings after a one-time model setup.
 
 For a generated answer, put a plain `GEMINI_API_KEY=...` line in the ignored project `.env` file. A process environment variable of the same name takes precedence. Check the Gemini box below the question for each search. A calibrated match sends the question and up to five labelled passages to Gemini 3.1 Flash-Lite. Google may use free-tier submissions to improve products. Keep sensitive material local.
 
@@ -143,15 +143,15 @@ python -m eval.run_eval --course 1 --questions eval/questions_v1.csv --sweep --a
 python -m app.main search 1 "What is ValueError?" --mode reranked
 ```
 
-The sweep scores up to 20 hybrid passages per question on CPU. It tests cutoffs between distinct best scores and includes both extremes. It maximizes the fraction of unsupported questions declined while keeping false declines at or below 15%. Ties favor fewer false declines. The report measures the same questions used to select the cutoff. Use an independent set to assess generalization.
+The sweep scores up to 20 hybrid passages per question on CPU. It tests cutoffs between distinct eligible best scores and includes both extremes. Missing exact identifier evidence is a decline at every cutoff. It maximizes the fraction of unsupported questions declined while keeping false declines at or below 15%. Ties favor fewer false declines. The report measures the same questions used to select the cutoff. Use an independent set to assess generalization.
 
-Omit `--apply` to write the dated sweep report without replacing the course's calibration. Applying stores the cutoff, question set, date, index identity and model revision locally. Repeat calibration after changing the course content, model snapshot or retrieval settings. Missing weights or calibration produce an error. Hybrid preview remains available.
+Omit `--apply` to write the dated sweep report without replacing the course's calibration. Applying stores the cutoff, question set, date, index identity and model revision locally. Repeat calibration after changing the course content, model snapshot, retrieval settings or gate decision rule. After the Day 15 update, existing courses require a fresh calibration: repair search in Settings or run a labelled sweep with `--apply`. Missing weights or calibration produce an error. Hybrid preview remains available.
 
-Reranked mode splits identifiers such as `ValueError` into words for MiniLM, keeping the original question and passages intact. If the highest score falls below the cutoff, it prints “This wasn't covered in your material.” Otherwise it cites the best passage and includes shared alternatives when the rankings disagree. Secondary passages must pass the cutoff except for the hybrid winner from the same video when both rankings place it in their top five. Raw scores can be negative.
+Reranked mode splits identifiers such as `ValueError` into words for MiniLM, keeping the original question and passages intact. If the highest eligible score falls below the cutoff, or a required exact identifier is missing, it prints “This wasn't covered in your material.” Otherwise it cites the best passage and includes shared alternatives when the rankings disagree. Secondary passages must pass the cutoff except for the hybrid winner from the same video when both rankings place it in their top five. Raw scores can be negative.
 
-PDF citations count each page once per file. Other pages of the leading PDF can appear even when both rankings agree on the first passage. The page must appear in both top-five lists after deduplication. Its best reranked passage must pass the cutoff and cannot match a strict subset of the leading passage’s query terms. For letter-and-number codes such as `B12`, qualifying exact token matches in that PDF take priority across the full reranked candidate list. Results still have a five-citation default limit.
+PDF citations count each page once per file; identical video intervals count once per lecture. Other pages of the leading PDF can appear even when both rankings agree on the first passage. The page must appear in both top-five lists after deduplication. Its best reranked passage must pass the cutoff and contribute meaningful query terms rather than only common words. For a single letter-number label such as `B12`, exact PDF matches (including `B 12` in a passage) take priority across the full reranked candidate list. A missing label is declined; multi-code and formula questions use ordinary selection. Results still have a five-citation default limit.
 
-Completed reranked searches store the question, decision, models, cutoff and displayed chunk IDs in local SQLite history. Evaluation and preview commands leave that history unchanged.
+Completed reranked searches store the question, eligible best score (or null), decision, models, cutoff and displayed chunk IDs in local SQLite history. Evaluation and preview commands leave that history unchanged.
 
 ### Check retrieval on the CS50 example
 
@@ -171,7 +171,7 @@ Once the course has a saved calibration, run the same CSV through keyword (A), s
 python -m eval.run_eval --course 1 --questions eval/questions_v1.csv --all
 ```
 
-The table and dated `day11-dev-*.json` file use the first five displayed slots for every mode. Declines score zero for answerable questions. Hit@5 counts questions with a labelled match. MRR@5 rewards earlier matches. Precision@5 counts matching passages across five slots per answerable question. Citation accuracy uses all shown passages, allowing video starts within 30 seconds of the labelled interval. Repeated explanations outside a single label may count as misses.
+The table and dated `day15-dev-*.json` file use the first five displayed slots for every mode. Declines score zero for answerable questions. Hit@5 counts questions with a labelled match. MRR@5 rewards earlier matches. Precision@5 counts matching passages across five slots per answerable question. Citation accuracy uses all shown passages, allowing video starts within 30 seconds of the labelled interval. Repeated explanations outside a single label may count as misses.
 
 For each mode, an empty list counts as a decline. A–C have no calibrated gate. The unsupported-answer rate measures unsupported questions with any passage shown. No generated answer is evaluated. P50, P95 and P99 use nearest-rank timings in seconds for all questions. The JSON includes candidate and displayed chunk IDs, first matching ranks, model versions, calibration source and question digest. It excludes question text and passage text.
 

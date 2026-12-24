@@ -1,15 +1,13 @@
 # Handoff — 2026-12-24
 
-Goal: finish Day 14 testing and project documentation from `normal.md`.
+Goal: finish Day 15 retrieval accuracy and answer quality from `intelligent.md`.
 
 Verified state:
-- Day 14 checks done: 122 pytest tests, `node --check ui/static/js/workspace.js`, 16 isolated backend checks, desktop WebView2 workflow checks and supplementary browser checks passed.
-- Two UI fixes in `ui/static/js/workspace.js`: the removal flow now shows rebuild stages in the task panel, hides the stale repair warning and refreshes readiness; the first import hides the empty state and shows "Preparing material…".
-- Added `docs/architecture.md` (embedded ONNX and optional Gemini Mermaid diagram), `docs/college-project.md`, `docs/college-presentation.md` and `docs/day-14.md`.
-- Word and PowerPoint outputs plus demo screenshots are in `local-only/Documentation` (ignored).
-- The [WebView2 retest](day-14.md#webview2-retest) covers switching courses during background jobs, interrupted setup, display scaling and quota fallback. See `normal.md` for the remaining external checks.
-- No human question set was received; `eval/human_questions_template.csv` stays empty.
+- Day 14 completed; see [day-14.md](day-14.md) for the 122-test Windows and WebView2 checks, documentation, and remaining external checks.
+- Day 15 resumed in a Linux cloud workspace from the remote Day 14 commit `9cb8895`. Local course files, indexes, model weights and credentials are not present there.
+- Implemented exact PDF identifier decisions (including cross-file and spaced codes), secondary PDF evidence filtering, exact video interval deduplication, shared decision scores for calibration and search, and stricter quote boundaries plus grounding prompt guidance.
+- 138 automated tests and JavaScript syntax check passed. Synthetic before/after cases and limitations are in [day-15.md](day-15.md). No real ONNX accuracy or latency improvement is claimed.
+- Existing course thresholds become stale after the decision-rule change. Repair search or apply a fresh labelled sweep on the local machine; material and indexes are preserved.
+- No independent human-written set was received. `eval/human_questions_template.csv` remains empty; do not use development probes for final evaluation.
 
-Checks: see the Day 14 report.
-
-Next: Day 15 retrieval accuracy and answer quality from `intelligent.md`.
+Next: on the original Windows workspace, compare automatic and labelled calibration on the same private development labels and course indexes. Re-run optimized ONNX A–D metrics, inspect the two video rank misses and PDF near-misses, investigate regressions, and verify live Gemini on synthetic material if authorized and available. Do not begin Day 16 until the remaining Day 15 criteria have been reviewed.

@@ -27,11 +27,13 @@ def mrr(ranks: list[int | None]) -> float:
     return sum(1 / rank for rank in ranks if rank is not None) / len(ranks)
 
 
-def threshold_sweep(positive: list[float], negative: list[float]) -> list[dict]:
-    """Test every distinct decision split, including accepting and declining all."""
+def threshold_sweep(positive: list[float | None], negative: list[float | None]) -> list[dict]:
+    """Test every distinct decision split over eligible scores; missing scores always decline."""
     if not positive or not negative:
         raise ValueError("Calibration requires both answerable and unanswerable questions")
-    scores = sorted(set(positive + negative))
+    scores = sorted({score for score in positive + negative if score is not None})
+    if not scores:
+        raise ValueError("Calibration has no eligible candidate scores")
     cutoffs = [scores[0]]
     for low, high in zip(scores, scores[1:]):
         middle = low / 2 + high / 2
