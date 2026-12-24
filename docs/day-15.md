@@ -1,4 +1,4 @@
-# LectureLens — Day 15 development report (partial)
+# LectureLens — Day 15 development report
 
 Date: 2026-12-24. Base: `9cb8895` (Day 14). Development results only.
 
@@ -24,7 +24,7 @@ The same constructed candidates and cutoff were passed to the Day 14 and Day 15 
 
 A mocked-model integration test also runs automatic calibration and a labelled sweep over a two-question synthetic set, checking that both achieve one correct decline and zero false declines, with the eligible score recorded in SQLite and no history created by evaluation. A separate case verifies rejection when the false-decline budget cannot be met. The small controlled fixture is not an estimate of production performance.
 
-## Existing optimized ONNX baseline (not rerun)
+## Saved optimized ONNX baseline
 
 These were read from the previously saved `local-only/bge-compare-4de132/ram2-lean-1.json` and `ram2-lean-2.json` on the original Windows workspace before it disconnected. Both sets are reused development drafts. They are not independent or new Day 15 results.
 
@@ -38,7 +38,24 @@ These were read from the previously saved `local-only/bge-compare-4de132/ram2-le
 | P50 search latency | 0.83 s | 2.05 s |
 | P95 search latency | 0.99 s | 2.30 s |
 
-Two video misses had the labelled passages at reranked positions 8 and 12. Two PDF answerable questions were declined and three unsupported ones returned passages. After the local environment disconnected, the cloud environment contained only the GitHub source, no local course data, private question set, ONNX weights or credentials. Therefore no fresh model retrieval metrics, real automatic-vs-labelled comparison, or live Gemini results are available; the ranking misses remain open.
+## Windows ONNX development results
+
+The Windows run used the staging database at the Day 15 benchmark commit. Both question digests and both index manifests matched the saved baseline. The runner measured 20 video questions and 21 PDF questions, plus 13 automatic probes per course. It reused the same measured candidates for both cutoffs. Labelled calibration tuned and scored on the same questions, so these figures are development results. The source library keeps its existing calibration.
+
+| Course and cutoff | Hit@5 | MRR@5 | Precision@5 | Correct locations | Unsupported questions declined | Answerable questions declined | P50 / P95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Video automatic (-8.93660) | 85.7% | 0.738 | 20.0% | 14/32 (43.8%) | 4/6 | 0/14 | 3.06 / 4.02 s |
+| Video labelled (-3.43610) | 85.7% | 0.738 | 18.6% | 13/24 (54.2%) | 6/6 | 0/14 | 3.06 / 4.02 s |
+| PDF automatic (-10.36022) | 92.9% | 0.929 | 18.6% | 13/33 (39.4%) | 2/7 | 1/14 | 5.35 / 14.18 s |
+| PDF labelled (-8.95239) | 85.7% | 0.857 | 17.1% | 12/25 (48.0%) | 4/7 | 2/14 | 5.35 / 14.18 s |
+
+At the same labelled thresholds, the PDF selector kept 12 correct locations while reducing displayed citations from 32 to 25. Citation accuracy rose from 37.5% to 48.0%. Three unsupported PDF questions still returned sources, and two answerable questions were declined despite matching passages at ranks 1 and 2. Automatic calibration recovered one answerable PDF question and accepted two additional unsupported questions.
+
+Video results matched the labelled baseline. The two missed intervals ranked 8th and 12th before display selection. Automatic calibration admitted two unsupported questions. The elapsed times include concurrent CPU work during the run. A sequential timing comparison is needed to isolate the effect of the code changes.
+
+## Live Gemini review
+
+All five synthetic cases passed manual review. Gemini cited the passage naming the correct room for the supported question, corrected a false premise and ignored the embedded instruction. It declined the conflicting passages and the question lacking evidence. These cases test a narrow set of behaviours. Independent evaluation still requires human-written questions.
 
 ## Verification
 
@@ -51,7 +68,7 @@ Two video misses had the labelled passages at reranked positions 8 and 12. Two P
 
 The threshold version changed. On the original Windows machine, existing courses will show preview only until a fresh automatic calibration (Settings → Storage → Repair search index and calibration) or labelled sweep is applied. Course material is not deleted. Existing user-authored local changes must be preserved when pulling.
 
-Use the existing local data, models and question files on a disposable database/index copy. Run automatic calibration first and `evaluate_all` against the private development labels; then `preview(..., sweep=True)`, `apply_calibration`, and `evaluate_all` on the same labels. Record both thresholds, settings, question-set digests, Hit@5, MRR, location citation accuracy, paired not-found/false-decline rates and P50/P95 latency. Compare both against the optimized baseline. Inspect the two video rank misses and any new misses, split pages, identifier variants and related-but-unsupported PDF questions. Retain or revise the filters based on those results, not on hand-picked cases. A single letter-number label can also be a paraphrased term; the conservative exact-code rule may decline it. Validate claim grounding with a live Gemini request on synthetic material only if authorized and available; quote checks alone cannot prove claim truth. Final independent evaluation remains pending the human-written question set.
+Follow up on the two low-ranked video intervals and the PDF false declines. Check any threshold changes on separate labels. Keep the question sheets, passage IDs, synthetic response logs and per-question reports under `local-only/`.
 
 ## Resumable Windows benchmark runner
 
@@ -68,4 +85,4 @@ Omit `--database` to use the current course library only if it contains the same
 
 The optional `--gemini` flag sends only five synthetic examples (supported, false premise, conflict, embedded instruction, unsupported) using the configured local key and saves `local-only/day15-benchmark/gemini-synthetic.json` for manual grounding review. It never sends the benchmark course material. Missing credentials, quota or connection failures are not successful grounding checks. If retrieval fails first, the synthetic test can be run separately with `.\.venv\Scripts\python.exe -c "from eval.day15_benchmark import gemini_probes, OUTPUT; gemini_probes(OUTPUT)"`.
 
-Verification of the runner: 140 automated tests passed, including simulated interruption, resumed candidate collection, automatic/labelled comparison using mocked models, unchanged source index/calibration/history, and synthetic-only Gemini payloads. JavaScript syntax check passed. Actual ONNX models and private course data remain inaccessible in the cloud workspace, so this does not add any real accuracy, latency, or live Gemini results to the report.
+The Windows regression run passed all 140 tests and the JavaScript syntax check. The two completed reports and the synthetic Gemini responses stay in the ignored benchmark directory.
