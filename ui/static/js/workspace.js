@@ -129,6 +129,10 @@ function renderTask(root, job) {
   setProgress($("#" + root + "-overall"), job.steps?.length ? job.overall : null);
 }
 
+function ownsTask(id) {
+  return $("#task").dataset.course === String(id);
+}
+
 function showTask(id) {
   const panel = $("#task");
   panel.hidden = false;
@@ -169,7 +173,8 @@ async function selectCourse(id) {
   course.name = picker.selectedOptions[0]?.text || "My courses";
   $("#home").textContent = course.name;
   $("#summary").textContent = "";
-  if ($("#task").dataset.course !== String(id)) $("#task").hidden = true;
+  $("#task").hidden = !ownsTask(id);
+  $("#recovery").textContent = "";
   for (const button of document.querySelectorAll("#courses button")) {
     const active = Number(button.dataset.id) === id;
     button.classList.toggle("current", active);
@@ -265,14 +270,16 @@ async function retryImport(source) {
   try {
     const job = await api("/api/courses/" + course.id + "/sources/" + source.source_id + "/retry", {});
     const result = await waitForImport(job, job => {
-      if (job.stage && course === current) renderTask("task", job);
+      if (job.stage && ownsTask(course.id)) renderTask("task", job);
     });
+    if (!ownsTask(course.id)) return;
     taskMessage("task", result.duplicate ?
       "“" + source.file_name + "” is already in this course." :
       result.calibrated ? "Course ready. Ask a question below." :
         "File saved. Course ready for search preview. Open Settings → Storage → Repair search index and calibration to run full search.");
     finishTask("task");
   } catch (error) {
+    if (!ownsTask(course.id)) return;
     taskMessage("task", error.message, true);
     finishTask("task");
   } finally {
@@ -661,9 +668,9 @@ function confirmRemoval(source) {
         location.reload();
         return;
       }
+      if (current?.id !== course.id) return;
       await selectCourse(course.id);
       if (current?.id !== course.id) return;
-      const updated = current;
       $("#search-warning").hidden = true;
       showTask(course.id);
       taskMessage("task", "Material removed. Updating search…");
@@ -671,16 +678,16 @@ function confirmRemoval(source) {
       status();
       try {
         const result = await waitForImport(job, job => {
-          if (job.stage && updated === current && $("#task").dataset.course === String(course.id)) renderTask("task", job);
+          if (job.stage && ownsTask(course.id)) renderTask("task", job);
         });
-        if (updated !== current || $("#task").dataset.course !== String(course.id)) return;
+        if (!ownsTask(course.id)) return;
         taskMessage("task", result.empty ? "Material removed." : result.calibrated ?
           "Course ready. Ask a question below." :
           "Search preview is available. Open Settings → Storage to repair search.");
         finishTask("task");
-        if (updated === current) readiness(course.id).catch(() => {});
+        if (current?.id === course.id) readiness(course.id).catch(() => {});
       } catch (error) {
-        if (updated === current && $("#task").dataset.course === String(course.id)) {
+        if (ownsTask(course.id)) {
           taskMessage("task", error.message, true);
           finishTask("task");
         }
@@ -742,7 +749,7 @@ $("#upload-form").onsubmit = async event => {
     const job = await waitForImport(await api(url, body), job => {
       if (!job.stage) return;
       renderTask("upload", job);
-      if (course === current && $("#task").dataset.course === String(course.id)) renderTask("task", job);
+      if (ownsTask(course.id)) renderTask("task", job);
     });
     const final = job.duplicate ?
       "“" + file.name + "” is already in this course. No new copy was added." +
@@ -751,7 +758,7 @@ $("#upload-form").onsubmit = async event => {
         "File saved. Course ready for search preview. Open Settings → Storage → Repair search index and calibration to run full search.";
     taskMessage("upload", final);
     finishTask("upload");
-    if (course === current && $("#task").dataset.course === String(course.id)) {
+    if (ownsTask(course.id)) {
       taskMessage("task", final);
       finishTask("task");
     }
@@ -759,7 +766,7 @@ $("#upload-form").onsubmit = async event => {
   } catch (error) {
     taskMessage("upload", error.message, true);
     finishTask("upload");
-    if (course === current && $("#task").dataset.course === String(course.id)) {
+    if (ownsTask(course.id)) {
       taskMessage("task", error.message, true);
       finishTask("task");
     }
@@ -776,9 +783,11 @@ $("#theme").onchange = event => {
   localStorage.setItem("theme", event.target.value);
 };
 
+let statusRequest = 0;
 async function readiness(id) {
+  const request = ++statusRequest;
   const info = await api("/api/status" + (id ? "?course_id=" + id : ""));
-  if ((current?.id || null) !== (id || null)) return;
+  if (request !== statusRequest || (current?.id || null) !== (id || null)) return;
   const ready = ["Automatic", "Labelled"].includes(info.calibration);
   $("#connection").textContent = !info.available ? "Set up models" : !id ? "On this device" :
     !info.passages ? "No material yet" : ready ? "Full search ready" : "Preview only";
@@ -901,16 +910,19 @@ async function repairSearch() {
   try {
     const job = await api("/api/courses/" + id + "/rebuild", {});
     const result = await waitForImport(job, job => {
-      if (!job.stage) return;
-      message.textContent = job.stage;
-      if (current?.id === id) renderTask("task", job);
+      if (!job.stage || !ownsTask(id)) return;
+      if (current?.id === id) message.textContent = job.stage;
+      renderTask("task", job);
     });
-    message.textContent = result.calibrated ? "Search is ready." :
+    if (!ownsTask(id)) return;
+    const final = result.calibrated ? "Search is ready." :
       "Search preview only. Add more material, then repair again.";
-    taskMessage("task", message.textContent);
+    if (current?.id === id) message.textContent = final;
+    taskMessage("task", final);
     finishTask("task");
   } catch (error) {
-    message.textContent = error.message;
+    if (!ownsTask(id)) return;
+    if (current?.id === id) message.textContent = error.message;
     taskMessage("task", error.message, true);
     finishTask("task");
   } finally {

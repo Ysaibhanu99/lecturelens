@@ -57,12 +57,31 @@ Saved in `local-only/Documentation/` using generated sample materials: `day14-de
 
 No independent human-written question set was received. `eval/human_questions_template.csv` stays empty, and `normal.md` states that completed sheets stay private. No complex bug or accuracy issue needed the intelligent-model checklist; `intelligent.md` is unchanged.
 
-## Not verified
+## WebView2 retest
 
-- Gemini quota fallback was tested with a mocked 429 response, not a real exhausted quota.
-- Fresh setup failures were simulated with test hooks; real model files already existed in the real library.
-- Native file-picker steps were partly driven by desktop automation rather than hand-clicked.
-- No hands-on check was done on another Windows machine, different display scaling, or a clean install.
+The retest used Microsoft Edge WebView2 with a disposable database, three courses and generated materials. Delaying selected responses made the timing reproducible.
+
+| Scenario | Expected and observed after the fix |
+| --- | --- |
+| Delay course A’s status, select B, then release A’s reply | B keeps its own readiness. Both switch directions passed. |
+| Return to A and let an older status response arrive last | The newest status wins even when the course ID matches both requests. |
+| Remove the last PDF, switch courses during the rebuild, then return | The other course keeps its own status. The original task finishes with “Material removed.” |
+| Switch while the first PDF imports | The course shows the completed task when selected again, both before and after completion. |
+| Switch during a failed PDF retry or search repair | The new course keeps its own status and task visibility. |
+
+**Reproduction of the remaining defect.** Remove the last file from A. While the rebuild is pending, switch to B and back to A. The task used to show a rebuild in progress after the job completed. The workspace now checks which course owns the task panel and applies only the latest readiness response.
+
+Right Arrow advanced the PDF viewer to page 2 and updated the original PDF link. A generated silent MP4 in a ready test record played, sought past six seconds and stopped when the viewer closed. The earlier Day 14 test covered video upload and transcription. Enter, Tab and Escape worked in Settings and focus returned to the opener. Light, dark and system themes fit the workspace and Settings at multiple zoom levels. WebView2 ran at 125%, 150% and 200% device scaling. On restart with the same local address and profile, the selected course, dark theme and ready model state persisted.
+
+The production downloader installed all three model packages from their pinned public revisions in an empty folder. I interrupted the first transfer at 262,144 bytes and restarted setup. The app verified every file.
+
+A local HTTP server interrupted a transfer after 524,288 bytes in an empty model directory. WebView2 offered to resume the download. Retry requested the next byte, verified the files for all three models and cleared the partial file list. A separate local server returned HTTP 429 to the answer request. The quota message appeared and the local results stayed visible.
+
+## Remaining checks
+
+- Verify the native file picker by hand and run a clean Windows installation on another machine during Day 19.
+- The quota test used a local HTTP endpoint. A live exhausted Gemini account remains untested.
+- Independent evaluation awaits human-written questions. The template remains blank.
 
 ## Development checks
 

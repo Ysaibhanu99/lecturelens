@@ -44,7 +44,7 @@
 - [x] Protect failed-import retry admission with the import lock.
 - [x] Separate media and transcript bytes in storage totals.
 - [x] Run 122 automated tests and the JavaScript syntax check. Verify welcome and Settings in an isolated WebView2 window.
-- [ ] Verify full desktop import and playback flows during Day 14.
+- [x] Verify desktop import and playback flows during Day 14. See the [WebView2 retest](docs/day-14.md#webview2-retest).
 
 ## Day 14 — Testing and project documentation
 
@@ -59,9 +59,18 @@
 - [x] Capture demonstration screenshots using sample materials.
 - [x] Update the architecture diagram to show embedded ONNX and optional Gemini.
 - [x] Prepare the college project documentation and presentation.
-- [x] Organize independent human-written questions when available. Keep the
+- [ ] Organize independent human-written questions when available. Keep the
       [blank template](eval/human_questions_template.csv) empty and completed sheets private.
 - [x] Hand off complex bugs and accuracy issues to the [intelligent-model checklist](intelligent.md).
+
+### Day 14 follow-up
+
+- [x] Retest switching away and back during removal, import, failed retry and search repair. Check delayed status responses.
+- [x] Verify interrupted setup and resume in WebView2 with an empty model directory and a local HTTP server.
+- [x] Check WebView2 at 125%, 150% and 200% device scaling. Reopen the same profile and check the course, theme and model readiness.
+- [x] Check that a local HTTP 429 response shows the quota message while sources stay visible.
+- [ ] Verify the native file picker by hand and repeat setup on a clean second Windows machine during Day 19.
+- [ ] Confirm quota fallback with a genuinely exhausted test account when available.
 
 ## After the authentication design is decided
 
