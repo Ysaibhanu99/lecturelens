@@ -82,3 +82,22 @@ def test_grounding_failure_keeps_only_sources(monkeypatch, question, snippets, c
     body = post.call_args.args[0]
     assert "untrusted data" in body["systemInstruction"]["parts"][0]["text"]
     assert json.loads(body["contents"][0]["parts"][0]["text"])["question"] == question
+
+
+def test_day15_gemini_probes_use_only_synthetic_material(monkeypatch, tmp_path):
+    from eval.day15_benchmark import gemini_probes
+
+    monkeypatch.setattr(cloud, "api_key", lambda: "test-secret")
+    calls = []
+
+    def generate(question, hits, key):
+        assert key == "test-secret"
+        assert all("The meeting is in" in hit["snippet"] for hit in hits)
+        calls.append(question)
+        return {"message": "Synthetic mock response"}
+
+    monkeypatch.setattr(cloud, "generate", generate)
+    gemini_probes(tmp_path)
+    report = (tmp_path / "gemini-synthetic.json").read_text(encoding="utf-8")
+    assert len(calls) == 5 and "Manual grounding review required" in report
+    assert "test-secret" not in report

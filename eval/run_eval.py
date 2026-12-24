@@ -17,7 +17,7 @@ from core.db import repo
 from core.search import bm25, embed, gate, rerank
 from core.search.pipeline import decision_score, displayed, fingerprint, rerank_candidates, search
 from core.settings import DATABASE, search_settings
-from eval.metrics import citation_matches, first_hit, mrr, overlaps, summarize, threshold_sweep
+from eval.metrics import choose_threshold, citation_matches, first_hit, mrr, overlaps, summarize
 
 
 def load_questions(path: Path) -> list[dict]:
@@ -191,13 +191,8 @@ def _measure(db: sqlite3.Connection, course_id: int, passages: list[repo.Passage
                 or settings != search_settings(db) or version != rerank.revision(settings.reranker_model)
                 or embed.model_digest(settings) != report["digest"]):
             raise ValueError("Course or models changed during calibration. Repeat the sweep.")
-        rows = threshold_sweep([scores[i] for i in reranked],
-                               [s for i, s in scores.items() if i not in reranked])
-        # Respect the PRD false-decline budget, then maximize unsupported questions declined.
-        feasible = [r for r in rows if r["false_decline_rate"] <= 0.15]
-        if not feasible:
-            raise ValueError("No threshold meets the false-decline budget")
-        chosen = max(feasible, key=lambda r: (r["not_found_accuracy"], -r["false_decline_rate"]))
+        chosen, rows = choose_threshold([scores[i] for i in reranked],
+                                        [s for i, s in scores.items() if i not in reranked])
         cutoff = chosen["threshold"]
         declined = [i for i, s in scores.items() if not gate.accepts(s, cutoff)]
         shown = {q["id"]: first_hit(q, displayed(*candidates_by_id[q["id"]], cutoff,

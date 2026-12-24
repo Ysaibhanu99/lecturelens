@@ -46,6 +46,16 @@ def threshold_sweep(positive: list[float | None], negative: list[float | None]) 
     } for t in cutoffs]
 
 
+def choose_threshold(positive: list[float | None], negative: list[float | None]) -> tuple[dict, list[dict]]:
+    """Use the same false-decline budget for development and automatic calibration."""
+    rows = threshold_sweep(positive, negative)
+    feasible = [r for r in rows if r["false_decline_rate"] <= 0.15]
+    if not feasible:
+        raise ValueError("No threshold meets the false-decline budget")
+    chosen = max(feasible, key=lambda r: (r["not_found_accuracy"], -r["false_decline_rate"]))
+    return chosen, rows
+
+
 def citation_matches(row: dict, passage: Passage) -> bool:
     """Use the PRD's 30-second start-time tolerance only for video citations."""
     if row["answerable"] != "yes" or row["source"] != passage.file_name:

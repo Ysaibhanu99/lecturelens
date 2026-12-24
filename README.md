@@ -163,6 +163,10 @@ python -m eval.run_eval --course 1 --questions eval/questions_v1.csv
 
 The script compares all three modes on the same questions and saves a dated JSON file in `eval/results/`. A match requires the same file and an overlapping time interval or the labelled PDF page. The top-five hit rate counts questions with at least one match in the first five. Mean reciprocal rank (MRR) averages the reciprocal of the first matching rank, counting misses as zero. The report includes MRR over the retained list and MRR@5 over the first five. Only answerable questions count toward these metrics. All queries count toward 95th percentile retrieval time.
 
+### Resumable calibration comparison
+
+Use `python -m eval.day15_benchmark --course 1 --questions eval/questions_v1.csv` to compare automatic and labelled reranked retrieval on a disposable database/index copy. Results are checkpointed under ignored `local-only/day15-benchmark/`; rerunning the same command resumes completed queries. See the [Day 15 Windows commands](docs/day-15.md#resumable-windows-benchmark-runner) for matching the optimized development baseline and optional synthetic-only Gemini checks.
+
 ### Compare all four search modes
 
 Once the course has a saved calibration, run the same CSV through keyword (A), semantic (B), hybrid (C) and gated reranking (D).

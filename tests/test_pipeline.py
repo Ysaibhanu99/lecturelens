@@ -506,3 +506,60 @@ def test_old_decision_calibration_requires_repair(calibrated):
         search(calibrated, 1, "number", "reranked")
     assert search(calibrated, 1, "number", "preview")
     assert not calibrated.execute("SELECT * FROM search_log").fetchall()
+
+
+def test_day15_benchmark_resumes_without_changing_course(course, tmp_path, monkeypatch):
+    from pathlib import Path
+    import json
+    from eval.day15_benchmark import compare
+
+    repo.save_chunks(course, 3, [Chunk("Group B120", page_no=1), Chunk("Group B12", page_no=2)], None, 2)
+    build_index(course, 1)
+    monkeypatch.setattr(rerank, "revision", lambda model: "v1")
+    calls = []
+    interrupt = True
+
+    def scores(question, texts, model, version):
+        calls.append(question)
+        if interrupt and len(calls) == 3:
+            raise RuntimeError("simulated interruption")
+        if question.startswith("Where is "):
+            term = question.split()[2].casefold()
+            values = [3 if term in t.casefold().split() else -4 for t in texts]
+        elif question.startswith("Group "):
+            values = [9 if "B120" in t else 2 if "B12" in t else -4 for t in texts]
+        else:
+            values = [-4] * len(texts)
+        return sorted(enumerate(values), key=lambda c: -c[1])
+
+    monkeypatch.setattr(rerank, "ranked_scores", scores)
+    path = tmp_path / "questions.csv"
+    path.write_text("id,question,answerable,source,start_sec,end_sec,page,notes\n"
+                    "1,Group B12,yes,notes.pdf,,,2,\n"
+                    "2,Group B121,no,,,,,missing code\n", encoding="utf-8")
+    db_path = Path(course.execute("PRAGMA database_list").fetchone()[2])
+    index = repo.course_folder(course, 1) / "search.zip"
+    before = index.read_bytes()
+    with pytest.raises(RuntimeError, match="simulated interruption"):
+        compare(db_path, 1, path, tmp_path / "reports")
+    assert len(json.loads(next((tmp_path / "reports").glob("course-*/candidates.json")).read_text())) == 1
+    interrupt = False
+    calls.clear()
+    report_path = compare(db_path, 1, path, tmp_path / "reports")
+    assert "Group B12" not in calls
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    for mode in ("automatic", "labelled"):
+        result = report["results"][mode]
+        assert result["status"] == "ready"
+        assert result["evaluation"]["citation_accuracy"] == 1
+        assert result["evaluation"]["not_found_accuracy"] == 1
+        assert result["evaluation"]["false_decline_rate"] == 0
+    assert calls
+    calls.clear()
+    assert compare(db_path, 1, path, tmp_path / "reports") == report_path
+    assert not calls
+    assert index.read_bytes() == before
+    assert not course.execute("SELECT * FROM settings WHERE key='calibration:1'").fetchall()
+    assert not course.execute("SELECT * FROM search_log").fetchall()
+    cache = report_path.with_name("candidates.json").read_text(encoding="utf-8")
+    assert "Group B12" not in cache and "notes.pdf" not in cache
