@@ -49,7 +49,7 @@ Saved in `local-only/Documentation/` using generated sample materials: `day14-de
 
 ## Architecture and college documents
 
-- Added `docs/architecture.md` with a Mermaid diagram showing the local Flask API, SQLite and course files, embedded ONNX BGE-M3, MiniLM and Whisper Base models, and the optional Gemini path.
+- Added `docs/architecture.md` with a Mermaid diagram showing the local Flask API, SQLite and course files, ONNX BGE-M3 and MiniLM models, faster-whisper with CTranslate2, and the optional Gemini path.
 - Added `docs/college-project.md` and `docs/college-presentation.md`.
 - Generated `LectureLens — College Project Report.docx` and `LectureLens — College Presentation.pptx` in `local-only/Documentation/`.
 

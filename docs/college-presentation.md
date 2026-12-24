@@ -56,7 +56,7 @@ Show the diagram from `docs/architecture.md`:
 - Storage: SQLite, managed course files, `search.zip`, embedded model files.
 - Optional Gemini path: only with per-question consent.
 
-**Speaker note:** Point at the local boundary. Explain that BGE-M3, MiniLM and Whisper Base are ONNX models that run on the CPU, and Gemini is drawn with a dotted line because it is optional.
+**Speaker note:** Point at the local boundary. BGE-M3 and MiniLM use ONNX Runtime on the CPU. Whisper Base uses CTranslate2 through faster-whisper. Gemini is drawn with a dotted line because it is optional.
 
 ## Slide 7 — How import works
 

@@ -671,15 +671,16 @@ function confirmRemoval(source) {
       status();
       try {
         const result = await waitForImport(job, job => {
-          if (job.stage && updated === current) renderTask("task", job);
+          if (job.stage && updated === current && $("#task").dataset.course === String(course.id)) renderTask("task", job);
         });
+        if (updated !== current || $("#task").dataset.course !== String(course.id)) return;
         taskMessage("task", result.empty ? "Material removed." : result.calibrated ?
           "Course ready. Ask a question below." :
           "Search preview is available. Open Settings → Storage to repair search.");
         finishTask("task");
         if (updated === current) readiness(course.id).catch(() => {});
       } catch (error) {
-        if (current?.id === course.id) {
+        if (updated === current && $("#task").dataset.course === String(course.id)) {
           taskMessage("task", error.message, true);
           finishTask("task");
         }
@@ -777,6 +778,7 @@ $("#theme").onchange = event => {
 
 async function readiness(id) {
   const info = await api("/api/status" + (id ? "?course_id=" + id : ""));
+  if ((current?.id || null) !== (id || null)) return;
   const ready = ["Automatic", "Labelled"].includes(info.calibration);
   $("#connection").textContent = !info.available ? "Set up models" : !id ? "On this device" :
     !info.passages ? "No material yet" : ready ? "Full search ready" : "Preview only";

@@ -1,6 +1,6 @@
 # LectureLens Architecture
 
-LectureLens is a local-first Windows study tool. The student interface talks only to a Flask service on `127.0.0.1:5000`. Local search, transcription, reranking and relevance checks run on the same computer with embedded ONNX models. Google Gemini is an optional cloud path that runs only when the student ticks the consent box for one question.
+LectureLens is a local-first Windows study tool. The student interface talks only to a Flask service on `127.0.0.1:5000`. Local search and reranking use ONNX models, while transcription uses faster-whisper with CTranslate2 on the CPU. Google Gemini is an optional cloud path that runs only when the student ticks the consent box for one question.
 
 ## System diagram
 

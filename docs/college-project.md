@@ -18,7 +18,7 @@ Students revise from long recorded lectures and many PDF files. Finding the one 
 
 LectureLens lets a student ask a question in plain words and find the exact video timestamp or PDF page where the topic was taught. It runs on a Windows laptop. It converts uploaded lecture videos and text PDFs into searchable passages, uses keyword and meaning-based search together, reranks the best passages and decides whether the course truly covers the question. When the material does not cover a question, it says "This wasn't covered in your material." instead of returning a weak match.
 
-All search, transcription and indexing run on the student's computer with embedded ONNX models and a local SQLite database. An optional Google Gemini answer path runs only when the student ticks a consent box for an individual question. Every generated claim must cite stored passages, and missing credentials, quota or network errors never hide the local sources.
+All search, transcription and indexing run on the student's computer. Search and reranking use ONNX models, and faster-whisper uses CTranslate2 for transcription. A local SQLite database stores the passages. An optional Google Gemini answer path runs only when the student ticks a consent box for an individual question. Every generated claim must cite stored passages, and missing credentials, quota or network errors never hide the local sources.
 
 ## 1. Introduction
 
