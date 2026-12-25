@@ -76,8 +76,10 @@ def test_workspace_assets_history_and_settings(client, course):
         assert url.encode() in page.data
         assert client.get(url).status_code == 200
     assert set(client.get("/api/settings").json) == {
-        "whisper_model", "whisper_models", "embedding_model", "reranker_model", "gemini_configured"}
+        "whisper_model", "whisper_models", "embedding_model", "reranker_model",
+        "gemini_configured", "gemini_source"}
     assert client.get("/api/settings").json["gemini_configured"] is True
+    assert client.get("/api/settings").json["gemini_source"] == "environment"
     assert client.get("/api/settings").json["whisper_models"] == ["base"]
     assert client.patch("/api/settings", json={"whisper_model": "base"}).json["whisper_model"] == "base"
     assert client.patch("/api/settings", json={"whisper_model": "small"}).status_code == 400
@@ -88,6 +90,69 @@ def test_workspace_assets_history_and_settings(client, course):
     assert client.get("/api/courses/1/history").json == {"questions": ["first", "next"]}
     assert client.get("/api/courses/99/history").status_code == 404
     assert client.get("/api/courses/1/sources").json["sources"][0]["duration_sec"] == 60
+
+
+def test_gemini_key_routes_never_expose_or_store_key(client, tmp_path, monkeypatch):
+    store = {}
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setattr(api.cloud, "ENV", tmp_path / ".env")
+    monkeypatch.setattr(api.cloud, "_read_credential", lambda: store.get("key", ""))
+    monkeypatch.setattr(api.cloud, "_write_credential", lambda key: store.__setitem__("key", key))
+
+    def delete():
+        return store.pop("key", None) is not None
+
+    monkeypatch.setattr(api.cloud, "_delete_credential", delete)
+    settings = client.get("/api/settings").json
+    assert settings["gemini_configured"] is False and settings["gemini_source"] == ""
+    for body in ({}, {"key": ""}, {"key": "   "}, {"key": "two words"}, {"key": "bad\nkey"},
+                 {"key": "x" * 257}, {"key": 5}, {"key": "x", "other": 1}):
+        assert client.post("/api/gemini/key", json=body).status_code == 400
+    assert store == {}
+    denied = client.post("/api/gemini/key", json={"key": "secret-one"},
+                         headers={"Origin": "https://outside.example"})
+    assert denied.status_code == 403 and "secret-one" not in denied.get_data(as_text=True)
+    saved = client.post("/api/gemini/key", json={"key": "  secret-one  "})
+    assert saved.status_code == 200
+    assert saved.json == {"gemini_configured": True, "gemini_source": "credential manager"}
+    assert "secret-one" not in saved.get_data(as_text=True) and store == {"key": "secret-one"}
+    replaced = client.post("/api/gemini/key", json={"key": "secret-two"})
+    assert replaced.json == {"gemini_configured": True, "gemini_source": "credential manager"}
+    assert store == {"key": "secret-two"}
+    settings = client.get("/api/settings")
+    assert settings.json["gemini_source"] == "credential manager"
+    assert "secret-two" not in settings.get_data(as_text=True)
+
+    tested = []
+
+    def check(key):
+        tested.append(key)
+        return {"status": "ok", "message": "Connection OK."} if key else {
+            "status": "missing", "message": "Save a Gemini key before testing the connection."}
+
+    monkeypatch.setattr(api.cloud, "test_connection", check)
+    result = client.post("/api/gemini/test", json={})
+    assert result.json == {"status": "ok", "message": "Connection OK."} and tested == ["secret-two"]
+    assert "secret-two" not in result.get_data(as_text=True)
+    removed = client.delete("/api/gemini/key", json={})
+    assert removed.json == {"gemini_configured": False, "gemini_source": ""} and store == {}
+    missing = client.post("/api/gemini/test", json={})
+    assert missing.json["status"] == "missing" and tested[-1] == ""
+    with closing(repo.connect(tmp_path / "test.db")) as db:
+        assert db.execute("SELECT count(*) FROM search_log").fetchone() == (0,)
+    database = (tmp_path / "test.db").read_bytes()
+    assert b"secret-one" not in database and b"secret-two" not in database
+
+    monkeypatch.setattr(api.cloud, "_write_credential",
+                        lambda key: (_ for _ in ()).throw(OSError("private/path")))
+    failed = client.post("/api/gemini/key", json={"key": "secret-three"})
+    assert failed.status_code == 503 and "private" not in failed.get_data(as_text=True)
+    (tmp_path / ".env").write_text("HF_HUB_DISABLE_XET=1\nGEMINI_API_KEY=file-secret\n")
+    fallback = client.get("/api/settings").json
+    assert fallback["gemini_source"] == ".env" and "file-secret" not in str(fallback)
+    monkeypatch.setenv("GEMINI_API_KEY", "env-secret")
+    environment = client.get("/api/settings").json
+    assert environment["gemini_source"] == "environment" and "env-secret" not in str(environment)
 
 
 def test_media_serves_only_managed_ready_files_and_supports_seeking(client, course):

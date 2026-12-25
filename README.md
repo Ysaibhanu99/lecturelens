@@ -2,11 +2,11 @@
 
 LectureLens is a Windows study tool in development. Search a course's recorded lectures and text PDFs in plain English to find a video timestamp or PDF page. If the course has no strong match, the response is “This wasn't covered in your material.”
 
-**Day 15 — Retrieval and evidence safeguards (development).** The desktop and browser share the same local Flask API and course library. Search returns passages by default. Local answer generation is deferred. Local ONNX BGE-M3 provides embeddings after a one-time model setup.
+**Day 16 — Gemini key safety (development).** The desktop and browser share the same local Flask API and course library. Search returns passages by default. Local answer generation is deferred. Local ONNX BGE-M3 provides embeddings after a one-time model setup.
 
-For a generated answer, put a plain `GEMINI_API_KEY=...` line in the ignored project `.env` file. A process environment variable of the same name takes precedence. Check the Gemini box below the question for each search. A calibrated match sends the question and up to five labelled passages to Gemini 3.1 Flash-Lite. Google may use free-tier submissions to improve products. Keep sensitive material local.
+For a generated answer, open **Settings → AI Answers** and save a Gemini key. It stays in Windows Credential Manager, outside the project and its database. Use **Show/Hide** to check typing, **Test connection** to check the key with one small fixed request, and **Remove key** to delete the saved entry. A `GEMINI_API_KEY` process environment variable takes precedence; a plain line in the ignored project `.env` file is used as a development fallback. Check the Gemini box below the question for each search. A calibrated match sends the question and up to five labelled passages to Gemini 3.1 Flash-Lite. Google may use free-tier submissions to improve products. Keep sensitive material local.
 
-Select a numbered citation to open the page or timestamp. LectureLens requires a verbatim supporting excerpt for every cited passage and checks numeric tokens against those excerpts. **Copy answer** includes the cited filenames and locations. Check the source to confirm the claim itself. Missing credentials, invalid replies, timeouts and quota errors leave Sources available. Previews and declined searches never call Gemini.
+Select a numbered citation to open the page or timestamp. LectureLens requires a verbatim supporting excerpt for every cited passage and checks numeric tokens against those excerpts. **Copy answer** includes the cited filenames and locations. Check the source to confirm the claim itself. Missing credentials, rejected keys, invalid replies, timeouts and quota or connection errors leave Sources available. Previews and declined searches never call Gemini.
 
 The [Page Turn logo kit](docs/LectureLens-Page-Turn.zip) includes the vector artwork, screen and print exports, icons and a one-page usage guide. The app loads its icons locally from [ui/static/brand](ui/static/brand).
 
@@ -63,7 +63,10 @@ Open [LectureLens](http://127.0.0.1:5000/) in Edge. The server listens only on `
 | GET `/api/setup` | | Setup `status` (`idle`, `running`, `ready` or `failed`) and `stage` |
 | POST `/api/setup` | `{}` | Starts local model download and index update in the background |
 | GET `/api/courses/1/history` | | Up to eight recent distinct questions for the selected course |
-| GET `/api/settings` | | Configured local model names |
+| GET `/api/settings` | | Configured local model names, Gemini configured flag and key source (`environment`, `credential manager`, `.env` or empty) |
+| POST `/api/gemini/key` | `{"key":"..."}` | Saves or replaces the key in Windows Credential Manager; returns the configured flag and source, never the key |
+| DELETE `/api/gemini/key` | `{}` | Removes the saved key; returns the configured flag and source |
+| POST `/api/gemini/test` | `{}` | Tests the configured key with one small fixed request; returns `status` (`ok`, `missing`, `invalid_key`, `quota`, `service` or `connection`) and a message. No course data or history. |
 | POST `/api/search` | `{"course_id":1,"question":"What is ValueError?","use_cloud":false}` | 202 with `job_id` and a `Location` header. Set `use_cloud` to true only with consent for this question. |
 | GET `/api/search/{job_id}` | | 202 with the current `stage` while running, then 200 with `outcome` and `results`. Gemini adds an `answer` array of claims with `text` and `citations` or a failure `message`. |
 

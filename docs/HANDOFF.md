@@ -1,13 +1,11 @@
-# Handoff — 2026-12-24
+# Handoff — 2026-12-25
 
-Goal: finish Day 15 retrieval accuracy and answer quality from `intelligent.md`.
+Goal: finish Day 16 credential security and decision from `intelligent.md`.
 
 Verified state:
-- Remote `main` is `b512f93`, matching local. Windows checks: 146 tests and JavaScript syntax passed.
-- [day-15.md](day-15.md) records the sequential ONNX development comparison. With automatic cutoffs, both courses reached 14/14 top-five locations and declined every unsupported question; citation accuracy was 64.0% video and 93.3% PDF. Labels guided tuning, so these are development results only.
-- Five live synthetic Gemini cases passed review: supported, false premise, conflict, embedded instruction and missing evidence.
-- The decision-rule version changed; existing calibrations are stale. Run Settings → Storage → Repair search index and calibration for each Windows course.
+- Day 16 complete; [day-16.md](day-16.md) records changes and checks. Windows: 163 tests and JavaScript syntax passed.
+- Gemini keys are saved, replaced and removed in Settings → AI Answers through Windows Credential Manager, with environment and `.env` fallbacks. Masked input, Show/Hide and Test connection classify invalid key, quota, service and connection failures.
+- Live checks passed: invalid key rejected, valid `.env` fallback accepted, save/replace/remove confirmed; key absent from responses, logs and SQLite. UI checked in the browser only, not WebView2.
+- Accounts decision: none for this release (single local profile, all features as guest, full offline use, no sign-in or sync). Recorded as PRD A-09; Day 17 stays unchecked unless accounts are approved.
 
-Open: claim support is checked only on synthetic cases and quotes, not full entailment. Video first-result accuracy is 9/14. No independent human questions exist; `eval/human_questions_template.csv` stays empty.
-
-Next: recalibrate each course, then start Day 16 credential security and authentication decision.
+Next: repair stale course calibrations, then start Day 18 packaging. One Day 15 grounding item and human-question evaluation remain open.

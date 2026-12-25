@@ -932,6 +932,78 @@ async function repairSearch() {
 }
 $("#rebuild").onclick = $("#repair-quick").onclick = repairSearch;
 
+function geminiMessage(text = "", error = false) {
+  $("#gemini-message").textContent = text;
+  $("#gemini-message").classList.toggle("error", error);
+}
+
+function showKey(show) {
+  $("#gemini_key").type = show ? "text" : "password";
+  $("#gemini-toggle").textContent = show ? "Hide" : "Show";
+  $("#gemini-toggle").setAttribute("aria-pressed", String(show));
+  $("#gemini-toggle").setAttribute("aria-label", show ? "Hide Gemini key" : "Show Gemini key");
+}
+
+function geminiStatus(settings) {
+  const texts = {"environment": "Set by the GEMINI_API_KEY environment variable.",
+    "credential manager": "Saved in Windows Credential Manager.",
+    ".env": "Set in the project's .env file."};
+  $("#gemini_status").textContent = texts[settings.gemini_source] || "Not set.";
+  $("#gemini-remove").disabled = settings.gemini_source !== "credential manager";
+}
+
+$("#gemini-toggle").onclick = () => showKey($("#gemini_key").type === "password");
+$("#gemini-form").onsubmit = async event => {
+  event.preventDefault();
+  const input = $("#gemini_key");
+  const button = $("#gemini-save");
+  if (button.disabled) return;
+  if (!input.value.trim()) return geminiMessage("Enter a Gemini key.", true);
+  button.disabled = true;
+  geminiMessage("Saving key…");
+  try {
+    const status = await api("/api/gemini/key", {key: input.value});
+    input.value = "";
+    showKey(false);
+    geminiStatus(status);
+    geminiMessage(status.gemini_source === "environment" ?
+      "Key saved. The GEMINI_API_KEY environment variable is still in use." : "Key saved.");
+  } catch (error) {
+    geminiMessage(error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+};
+$("#gemini-test").onclick = async () => {
+  const button = $("#gemini-test");
+  if (button.disabled) return;
+  button.disabled = true;
+  geminiMessage("Testing connection…");
+  try {
+    const result = await api("/api/gemini/test", {});
+    geminiMessage(result.message, result.status !== "ok");
+  } catch (error) {
+    geminiMessage(error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+};
+$("#gemini-remove").onclick = async () => {
+  const button = $("#gemini-remove");
+  if (button.disabled) return;
+  button.disabled = true;
+  geminiMessage("Removing saved key…");
+  try {
+    const status = await api("/api/gemini/key", {}, "DELETE");
+    geminiStatus(status);
+    geminiMessage(status.gemini_source ?
+      "Saved key removed. " + $("#gemini_status").textContent : "Saved key removed.");
+  } catch (error) {
+    button.disabled = false;
+    geminiMessage(error.message, true);
+  }
+};
+
 async function openSettings(focusId = null) {
   drawer.close();
   if (!$("#preferences").open) openDialog($("#preferences"));
@@ -942,6 +1014,9 @@ async function openSettings(focusId = null) {
     $("#rebuild").disabled = true;
     $("#recovery").textContent = "";
   }
+  $("#gemini_key").value = "";
+  showKey(false);
+  geminiMessage();
   for (const key of ["indexed", "calibration", "storage", "local_models", "gemini_status",
     "storage-models", "storage-free"]) {
     $("#" + key).textContent = "Checking…";
@@ -950,8 +1025,7 @@ async function openSettings(focusId = null) {
   $("#preferences [role=alert]").textContent = "";
   try {
     const [settings] = await Promise.all([api("/api/settings"), readiness(current?.id), checkSetup()]);
-    $("#gemini_status").textContent = settings.gemini_configured ? "Set in .env or environment." :
-      "Not set. Add GEMINI_API_KEY to the project's .env file to use Gemini answers.";
+    geminiStatus(settings);
     $("#whisper_model").textContent = settings.whisper_model + " (installed by setup)";
     $("#embedding_model").textContent = settings.embedding_model + " (read-only)";
     $("#reranker_model").textContent = settings.reranker_model;

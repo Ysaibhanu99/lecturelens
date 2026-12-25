@@ -187,6 +187,20 @@
     <h3>AI Answers</h3>
     <p>Search runs on this device. Gemini answers are optional: tick the box below a question to send that question and up to 5 matching passages to Google.</p>
     <dl><dt>Gemini key</dt><dd id="gemini_status"></dd></dl>
+    <form id="gemini-form">
+      <label for="gemini_key">Gemini API key</label>
+      <div class="row key-row">
+        <input type="password" id="gemini_key" autocomplete="off" spellcheck="false" autocapitalize="off">
+        <button type="button" class="add-action" id="gemini-toggle" aria-pressed="false" aria-label="Show Gemini key">Show</button>
+      </div>
+      <p class="hint" id="gemini-help">A saved key stays in Windows Credential Manager, outside this project and its database. A GEMINI_API_KEY environment variable takes precedence; a .env entry is used as a fallback.</p>
+      <div class="row key-actions">
+        <button class="watch" id="gemini-save">Save key</button>
+        <button type="button" class="add-action" id="gemini-test">Test connection</button>
+        <button type="button" class="add-action danger" id="gemini-remove">Remove key</button>
+      </div>
+      <p id="gemini-message" role="status"></p>
+    </form>
   </section>
   <section class="settings-section" id="processing-section" tabindex="-1">
     <h3>Search and Processing</h3>
@@ -239,7 +253,7 @@
     <p><strong>First run:</strong> Open Search and Processing and choose Download local models. The local models need about 825 MB. Downloads resume if they stop.</p>
     <p><strong>Scanned PDFs:</strong> LectureLens reads only PDFs with a text layer and does not run OCR. Use a text-based PDF or add typed notes as a PDF.</p>
     <p><strong>Search preview only:</strong> Open Storage and choose Repair search index and calibration, or add more material.</p>
-    <p><strong>Gemini answers:</strong> Optional. Add GEMINI_API_KEY to the project's .env file. Local search and sources stay available without a key or quota.</p>
+    <p><strong>Gemini answers:</strong> Optional. Save a Gemini key in AI Answers, or set GEMINI_API_KEY in the environment or the project's .env file. Local search and sources stay available without a key or quota.</p>
   </section>
   <section class="settings-section" id="about-section" tabindex="-1">
     <h3>About</h3>

@@ -153,6 +153,15 @@ dialog progress { width:100%; height:6px; margin:8px 0; accent-color:var(--blue)
 #course-status { padding-top:4px }
 #course-status dl { margin-top:8px }
 .add-action { color:var(--blue); padding:6px 0; font-weight:500 }
+#gemini-form { margin-top:12px }
+.key-row { align-items:stretch; margin-top:8px }
+.key-row input { flex:1; min-width:0; width:auto; margin-top:0 }
+.key-row .add-action { flex:none; padding:8px 10px; border:1px solid var(--edge); border-radius:8px }
+.key-actions { flex-wrap:wrap; gap:12px; margin-top:12px }
+.key-actions .watch { padding:8px 14px; font-size:14px; border-radius:8px }
+#gemini-message { margin:8px 0 0 }
+#gemini-message:empty { display:none }
+#gemini-message.error { color:var(--warning) }
 #materials .row { flex:none }
 #materials .remove-source { display:inline-block; width:auto; font-weight:400; color:var(--quiet); margin:0; font-size:14px }
 #materials .remove-source:hover,.danger,.danger:enabled:hover { color:var(--warning) }

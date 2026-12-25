@@ -62,7 +62,7 @@ The generated Mermaid diagram in [architecture.md](architecture.md) shows these 
 | Whisper Base | Local CPU | Transcribes lecture audio on import. |
 | Gemini 3.1 Flash-Lite | Optional cloud | Generates cited answer claims only for a question with consent. |
 
-The three model files total about 825 MB. First-run setup verifies local files, checks free disk space, downloads missing files with resume support and retries failed transfers. After setup, import, search, playback and repair work offline. Gemini is off by default and needs `GEMINI_API_KEY` in the local `.env` file.
+The three model files total about 825 MB. First-run setup verifies local files, checks free disk space, downloads missing files with resume support and retries failed transfers. After setup, import, search, playback and repair work offline. Gemini is off by default. Save a key in Settings → AI Answers (Windows Credential Manager), or set `GEMINI_API_KEY` in the environment or local `.env` file.
 
 ## 5. Methodology
 

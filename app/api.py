@@ -259,12 +259,16 @@ def create_app(database: Path = DATABASE) -> Flask:
         except OSError:
             abort(404)
 
+    def gemini_payload():
+        source = cloud.key_source()
+        return {"gemini_configured": bool(source), "gemini_source": source}
+
     def settings_payload(db):
         search = search_settings(db)
         return {"whisper_model": import_settings(db).whisper_model,
                 "whisper_models": list(WHISPER_MODELS),
                 "embedding_model": search.embedding_model, "reranker_model": search.reranker_model,
-                "gemini_configured": bool(cloud.api_key())}
+                **gemini_payload()}
 
     @app.get("/api/settings")
     def settings():
@@ -281,6 +285,33 @@ def create_app(database: Path = DATABASE) -> Flask:
                 db.execute("INSERT OR REPLACE INTO settings(key, value) VALUES ('whisper_model', ?)",
                            (data["whisper_model"],))
             return settings_payload(db)
+
+    @app.post("/api/gemini/key")
+    def save_gemini_key():
+        data = _body()
+        if set(data) != {"key"}:
+            abort(400, "Send a Gemini key.")
+        try:
+            cloud.save_key(data["key"])
+        except ValueError as error:
+            abort(400, str(error))
+        except OSError:
+            abort(503, "Could not save the key in Windows Credential Manager.")
+        return gemini_payload()
+
+    @app.delete("/api/gemini/key")
+    def remove_gemini_key():
+        _body()
+        try:
+            cloud.remove_key()
+        except OSError:
+            abort(503, "Could not remove the key from Windows Credential Manager.")
+        return gemini_payload()
+
+    @app.post("/api/gemini/test")
+    def test_gemini_key():
+        _body()
+        return cloud.test_connection(cloud.api_key())
 
     @app.get("/api/status")
     def readiness():

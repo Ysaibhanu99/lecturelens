@@ -14,10 +14,12 @@ The [Day 15 development report](docs/day-15.md) records two sequential ONNX comp
 
 ## Day 16 — Credential security and authentication decision
 
-- [ ] Add masked Gemini key entry, Show/Hide and Test connection in AI Answers. Distinguish invalid credentials, quota exhaustion and connection failures.
-- [ ] Store Gemini keys in Windows Credential Manager. Test saving, replacing and removing keys, including the development environment fallback.
-- [ ] Verify that key values stay out of logs, SQLite, exports and Git. Keep per-question cloud consent and limit requests to the question and selected passages.
-- [ ] Decide whether accounts are needed before packaging. Agree on guest access, offline use, sign-in methods and whether users need synchronization.
+- [x] Add masked Gemini key entry, Show/Hide and Test connection in AI Answers. Distinguish invalid credentials, quota exhaustion and connection failures (live valid and invalid key checks passed; quota and connection classes covered with mocked responses).
+- [x] Store Gemini keys in Windows Credential Manager. Test saving, replacing and removing keys, including the development environment fallback (real Windows round trip plus environment and `.env` fallback checks).
+- [x] Verify that key values stay out of logs, SQLite, exports and Git. Keep per-question cloud consent and limit requests to the question and selected passages (API and unit checks; no export feature exists).
+- [x] Decide whether accounts are needed before packaging. Agree on guest access, offline use, sign-in methods and whether users need synchronization (decision: no accounts in this release; recorded in PRD A-09 and the Day 16 report).
+
+The [Day 16 development report](docs/day-16.md) records Credential Manager key storage, masked key controls, connection test results and the no-accounts decision. Day 17 remains skipped unless accounts are approved.
 
 ## Day 17 — Authentication only if accounts are approved
 

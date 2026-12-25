@@ -121,7 +121,7 @@ The Day 6 CLI keeps keyword, semantic and hybrid previews alongside reranked sea
 | FR-22 | Clicking a PDF result opens the PDF at the cited page | Must | Verified inside the desktop window, not only in a browser |
 | FR-23 | Not-found shows exactly "This wasn't covered in your material." | Must | R-16 |
 | FR-24 | Import screen listing sources and progress | Must | Same data as FR-03 |
-| FR-25 | Settings screen: model size, threshold (advanced), cloud mode, API key | Must | Changing the reranker model warns that the threshold must be recalibrated (R-10) |
+| FR-25 | Settings screen: model size, threshold (advanced), cloud mode and masked API key entry with Show/Hide, Save key, Remove key and Test connection | Must | Changing the reranker model warns that the threshold must be recalibrated (R-10). The saved key goes to Windows Credential Manager, is never shown again and never enters the database. |
 | FR-26 | Video playback that supports seeking | Must | Dragging the slider works on a 45-minute video (range requests) |
 
 ### 6.5 LLM-generated answers
@@ -159,7 +159,7 @@ The Day 6 CLI keeps keyword, semantic and hybrid previews alongside reranked sea
 | NFR-02 | Performance | Search returns in 3 seconds or less at the 95th percentile for a course of about 10 lectures | Time 50 searches |
 | NFR-03 | Offline | All core functions work with no internet; only cloud mode needs it | Turn the network off and repeat the main tasks |
 | NFR-04 | Privacy | No telemetry; no course data leaves the computer unless cloud mode is on | Code review for outbound calls and a network monitor during a session |
-| NFR-05 | Security | The server listens on 127.0.0.1 only; media paths are validated so a request cannot read other files; uploaded file types are checked; the API key is kept outside the repository and the database | Tests and code review |
+| NFR-05 | Security | The server listens on 127.0.0.1 only; media paths are validated so a request cannot read other files; uploaded file types are checked; the API key is stored in Windows Credential Manager and kept out of the repository, logs and database | Tests and code review |
 | NFR-06 | Reliability | A crash during import leaves no half-written chunks: each source is saved in one database transaction | Kill the process mid-import and inspect the database |
 | NFR-07 | Resources | Peak memory 3 GB or less during import and 1.5 GB or less during search | Measure in Task Manager |
 | NFR-08 | Compatibility | Windows 10 and 11, 64-bit | Run on both where possible |
@@ -195,7 +195,7 @@ These rules apply to the whole system. Tests and code review check them, and AGE
 | R-16 | Display | The not-found message is exactly: This wasn't covered in your material. |
 | R-17 | Answers | Each supplied chunk is labelled [C<chunk_id>]. The model must cite those labels, and the application maps them back to real citations. Reject missing or unknown labels. |
 | R-18 | Cloud | Timeout 30 seconds, at most one retry. On failure follow FR-30. |
-| R-19 | Cloud | Consent is shown before first use. The API key is never written to code, logs, exports or the database |
+| R-19 | Cloud | Consent is shown before first use. The API key is stored in Windows Credential Manager (environment or `.env` only as a development fallback) and is never written to code, logs, exports or the database |
 | R-20 | Data | The app never modifies or deletes an original file except when the user deletes the source or course |
 | R-21 | Data | Deleting a course deletes its records, files and indexes together |
 | R-22 | Data | The database is the source of truth. FAISS and BM25 indexes can always be rebuilt from it |
@@ -286,7 +286,10 @@ The current `eval/questions_v1.csv` contains AI-drafted development probes. Thei
 | GET /api/media/{source_id}/pages/{number} | Render a single PDF page for the reader |
 | GET /api/health | Identify the local LectureLens server |
 | GET /api/status?course_id={id} | Check embedded BGE-M3 and course search readiness |
-| GET /api/settings | Read local model settings |
+| GET /api/settings | Read local model settings and the Gemini key configured flag and source |
+| POST /api/gemini/key | Save or replace the Gemini key in Windows Credential Manager |
+| DELETE /api/gemini/key | Remove the saved Gemini key |
+| POST /api/gemini/test | Test the configured Gemini key with a fixed small request |
 
 The [local workspace](README.md#local-api) runs in a browser or a Windows WebView2 window. The desktop launcher reuses a running LectureLens server or starts its own on 127.0.0.1. Appearance defaults to System and the workspace remembers Light or Dark overrides and the last selected course locally. The sidebar and compact header pair the Page Turn symbol with the LectureLens name. Browser and Windows window icons use the same locally bundled symbol.
 
@@ -334,6 +337,7 @@ Order rules: do not start P4 before P2 has real numbers, and do not start P5 bef
 | A-06 | Effort estimates assume one active developer, although the abstract lists eight team members | Noted |
 | A-07 | Day 10 uses Gemini 3.1 Flash-Lite with per-search consent. Local generation in FR-27 is deferred. | Decided |
 | A-08 | Verified a citation jump to page 3 of a four-page test PDF in Windows WebView2 | Verified |
+| A-09 | No accounts in this release: single local profile, guest access to all local features, full offline use, no sign-in method and no synchronization. Day 17 stays skipped unless accounts are approved. | Decided (Day 16) |
 
 ## 14. Definition of Done
 
